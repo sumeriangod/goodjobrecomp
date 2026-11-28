@@ -4,11 +4,14 @@
 // On upload the glyphs of A B X Y, L R ZL ZR, + and - are redrawn for the host button each one is bound to
 // (bind_prompt_host: remaps follow): Xbox's face buttons are a dark disc with the game's own letter in the button's
 // colour (green A, red B, blue X, yellow Y); the rest is drawn here (white shapes with the symbol cut out, as the
-// game's). The Nintendo look changes nothing.
+// game's). The keyboard look is a white key with the bound key's name cut out ("K", "ENT"; key_text). The Nintendo
+// look changes nothing.
 // LARECOMP_TEXPATCH_DUMP=1 writes each redrawn sheet to build/ (level 0's BC7 rows, stored upside down).
 // shortcut: Nintendo look with remapped buttons keeps the game's icons; hosts without an icon (sticks, d-pad, paddles)
-// keep the Switch glyph.
+// keep the Switch glyph. Key names are the US layout's, as in the Controls tab: on AZERTY / QWERTZ a letter key can
+// show another letter than printed; use SDL_GetKeyFromScancode on the main thread if players ask.
 #include <SDL3/SDL.h>
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +24,7 @@
 
 void bcdec_bc7(const void *compressedBlock, void *decompressedBlock, int destinationPitch);  // (runtime/nvn/bcsoft.c)
 int input_pad_family(void);                                                                // (runtime/hle/input.c)
+bool input_keyboard_prompts(void);
 
 typedef struct { int x, y, w, h; } Rect;
 enum { S_A, S_B, S_X, S_Y, S_L, S_R, S_ZL, S_ZR, S_PLUS, S_MINUS, NSLOT };
@@ -59,18 +63,20 @@ int texpatch_identify(const NvnTexture *t) {
     return -1;
 }
 
-static int style(void) {  // 0 the game's own, 1 Xbox, 2 PlayStation
+static int style(void) {  // 0 the game's own, 1 Xbox, 2 PlayStation, 3 keyboard
     switch (g_settings.prompts) {
     case PROMPTS_NINTENDO: return 0;
     case PROMPTS_XBOX: return 1;
     case PROMPTS_PLAYSTATION: return 2;
-    default: return input_pad_family();
+    case PROMPTS_KEYBOARD: return 3;
+    default: return input_keyboard_prompts() ? 3 : input_pad_family();
     }
 }
 
 uint32_t texpatch_generation(void) {
-    uint32_t g = (uint32_t)style() + 1;
-    for (int s = 0; s < NSLOT; s++) g = g * 31 + (uint32_t)(bind_prompt_host(bind_of[s]) + 1);
+    int st = style();
+    uint32_t g = (uint32_t)st + 1;
+    for (int s = 0; s < NSLOT; s++) g = g * 31 + (uint32_t)((st == 3 ? g_bind_key[bind_of[s]] : bind_prompt_host(bind_of[s])) + 1);
     return g;
 }
 
@@ -89,7 +95,10 @@ static float sd_rbox(V p, V c, float hx, float hy, float r) {
     return len(ox, oy) + fminf(fmaxf(qx, qy), 0) - r;
 }
 
-// The few letters the shoulder icons need, as strokes in a 4 x 6 cell (y down); -1,-1 ends a stroke
+// The shoulder icons' and the keys' characters, as strokes in a 4 x 6 cell (y down); -1,-1 ends a stroke. \1 \2 \3 \4:
+// arrows up, down, left, right.
+#define RING 1.2f, 0, 2.8f, 0, 3.6f, .4f, 4, 1.2f, 4, 4.8f, 3.6f, 5.6f, 2.8f, 6, 1.2f, 6, .4f, 5.6f, 0, 4.8f, 0, 1.2f, \
+             .4f, .4f, 1.2f, 0, -1, -1
 static const float *glyph_strokes(char ch) {
     static const float L[] = {0, 0, 0, 6, 3.6f, 6, -1, -1, -9};
     static const float R[] = {0, 6, 0, 0, 2.5f, 0, 3.4f, .5f, 3.7f, 1.5f, 3.4f, 2.5f, 2.5f, 3, 0, 3, -1, -1,
@@ -99,10 +108,105 @@ static const float *glyph_strokes(char ch) {
     static const float T[] = {0, 0, 4, 0, -1, -1, 2, 0, 2, 6, -1, -1, -9};
     static const float ONE[] = {.9f, 1.3f, 2.2f, 0, 2.2f, 6, -1, -1, -9};
     static const float TWO[] = {.2f, 1.2f, .9f, .25f, 2, 0, 3, .25f, 3.7f, 1.1f, 3.6f, 2.2f, 0, 6, 3.9f, 6, -1, -1, -9};
+    static const float A[] = {0, 6, 2, 0, 4, 6, -1, -1, .67f, 4, 3.33f, 4, -1, -1, -9};
+    static const float C[] = {4, 1.2f, 3.6f, .4f, 2.8f, 0, 1.2f, 0, .4f, .4f, 0, 1.2f, 0, 4.8f, .4f, 5.6f, 1.2f, 6, 2.8f, 6,
+                              3.6f, 5.6f, 4, 4.8f, -1, -1, -9};
+    static const float D[] = {0, 0, 0, 6, 2.4f, 6, 3.4f, 5.6f, 4, 4.6f, 4, 1.4f, 3.4f, .4f, 2.4f, 0, 0, 0, -1, -1, -9};
+    static const float E[] = {4, 0, 0, 0, 0, 6, 4, 6, -1, -1, 0, 3, 3, 3, -1, -1, -9};
+    static const float F[] = {4, 0, 0, 0, 0, 6, -1, -1, 0, 3, 3, 3, -1, -1, -9};
+    static const float G[] = {4, 1.2f, 3.6f, .4f, 2.8f, 0, 1.2f, 0, .4f, .4f, 0, 1.2f, 0, 4.8f, .4f, 5.6f, 1.2f, 6, 2.8f, 6,
+                              3.6f, 5.6f, 4, 4.8f, 4, 3.2f, 2.2f, 3.2f, -1, -1, -9};
+    static const float H[] = {0, 0, 0, 6, -1, -1, 4, 0, 4, 6, -1, -1, 0, 3, 4, 3, -1, -1, -9};
+    static const float I[] = {2, 0, 2, 6, -1, -1, .8f, 0, 3.2f, 0, -1, -1, .8f, 6, 3.2f, 6, -1, -1, -9};
+    static const float J[] = {4, 0, 4, 4.6f, 3.4f, 5.6f, 2.4f, 6, 1.6f, 6, .6f, 5.6f, 0, 4.6f, -1, -1, -9};
+    static const float K[] = {0, 0, 0, 6, -1, -1, 4, 0, 0, 3.6f, -1, -1, 1.5f, 2.25f, 4, 6, -1, -1, -9};
+    static const float M[] = {0, 6, 0, 0, 2, 3.6f, 4, 0, 4, 6, -1, -1, -9};
+    static const float N[] = {0, 6, 0, 0, 4, 6, 4, 0, -1, -1, -9};
+    static const float O[] = {RING, -9};
+    static const float P[] = {0, 6, 0, 0, 2.6f, 0, 3.5f, .45f, 3.9f, 1.5f, 3.5f, 2.55f, 2.6f, 3, 0, 3, -1, -1, -9};
+    static const float Q[] = {RING, 2.6f, 4.6f, 4, 6, -1, -1, -9};
+    static const float S[] = {4, 1, 3.4f, .2f, 2.4f, 0, 1.6f, 0, .6f, .3f, 0, 1.2f, .3f, 2.3f, 1.4f, 2.8f, 2.6f, 3.2f, 3.7f, 3.7f,
+                              4, 4.8f, 3.4f, 5.7f, 2.4f, 6, 1.6f, 6, .6f, 5.8f, 0, 5, -1, -1, -9};
+    static const float U[] = {0, 0, 0, 4.6f, .6f, 5.6f, 1.6f, 6, 2.4f, 6, 3.4f, 5.6f, 4, 4.6f, 4, 0, -1, -1, -9};
+    static const float V_[] = {0, 0, 2, 6, 4, 0, -1, -1, -9};
+    static const float W[] = {0, 0, 1, 6, 2, 2.4f, 3, 6, 4, 0, -1, -1, -9};
+    static const float X[] = {0, 0, 4, 6, -1, -1, 4, 0, 0, 6, -1, -1, -9};
+    static const float Y[] = {0, 0, 2, 3, -1, -1, 4, 0, 2, 3, 2, 6, -1, -1, -9};
+    static const float Z[] = {0, 0, 4, 0, 0, 6, 4, 6, -1, -1, -9};
+    static const float ZERO[] = {RING, 3.2f, 1, .8f, 5, -1, -1, -9};
+    static const float THREE[] = {.2f, .9f, 1, .15f, 2.6f, 0, 3.6f, .6f, 3.8f, 1.6f, 3.3f, 2.6f, 2.2f, 3, 1.2f, 3, -1, -1,
+                                  2.2f, 3, 3.4f, 3.4f, 4, 4.4f, 3.7f, 5.5f, 2.7f, 6, 1.2f, 6, .2f, 5.2f, -1, -1, -9};
+    static const float FOUR[] = {3, 6, 3, 0, 0, 4.2f, 4, 4.2f, -1, -1, -9};
+    static const float FIVE[] = {3.8f, 0, .4f, 0, .2f, 2.8f, 1.4f, 2.4f, 2.6f, 2.4f, 3.6f, 2.9f, 4, 4, 3.7f, 5.3f, 2.7f, 6, 1.3f, 6,
+                                 .2f, 5.3f, -1, -1, -9};
+    static const float SIX[] = {3.6f, .5f, 2.7f, 0, 1.4f, 0, .5f, .6f, 0, 2, 0, 4.6f, .5f, 5.6f, 1.4f, 6, 2.6f, 6, 3.5f, 5.6f,
+                                4, 4.6f, 4, 3.8f, 3.5f, 2.9f, 2.6f, 2.5f, 1.4f, 2.5f, .5f, 2.9f, 0, 3.8f, -1, -1, -9};
+    static const float SEVEN[] = {0, 0, 4, 0, 1.4f, 6, -1, -1, -9};
+    static const float EIGHT[] = {2, 2.8f, .8f, 2.4f, .3f, 1.4f, .8f, .3f, 2, 0, 3.2f, .3f, 3.7f, 1.4f, 3.2f, 2.4f, 2, 2.8f,
+                                  .6f, 3.4f, 0, 4.5f, .6f, 5.6f, 2, 6, 3.4f, 5.6f, 4, 4.5f, 3.4f, 3.4f, 2, 2.8f, -1, -1, -9};
+    static const float NINE[] = {.4f, 5.5f, 1.3f, 6, 2.6f, 6, 3.5f, 5.4f, 4, 4, 4, 1.4f, 3.5f, .4f, 2.6f, 0, 1.4f, 0, .5f, .4f,
+                                 0, 1.4f, 0, 2.2f, .5f, 3.1f, 1.4f, 3.5f, 2.6f, 3.5f, 3.5f, 3.1f, 4, 2.2f, -1, -1, -9};
+    static const float UP[] = {2, 6, 2, .4f, -1, -1, .4f, 2, 2, .2f, 3.6f, 2, -1, -1, -9};
+    static const float DOWN[] = {2, 0, 2, 5.6f, -1, -1, .4f, 4, 2, 5.8f, 3.6f, 4, -1, -1, -9};
+    static const float LEFT[] = {0, 3, 4, 3, -1, -1, 1.6f, 1.4f, 0, 3, 1.6f, 4.6f, -1, -1, -9};
+    static const float RIGHT[] = {0, 3, 4, 3, -1, -1, 2.4f, 1.4f, 4, 3, 2.4f, 4.6f, -1, -1, -9};
+    static const float MINUS[] = {.6f, 3, 3.4f, 3, -1, -1, -9};
+    static const float PLUS[] = {2, 1.4f, 2, 4.6f, -1, -1, .4f, 3, 3.6f, 3, -1, -1, -9};
+    static const float EQUALS[] = {.6f, 2.2f, 3.4f, 2.2f, -1, -1, .6f, 3.8f, 3.4f, 3.8f, -1, -1, -9};
+    static const float COMMA[] = {2.2f, 5.2f, 1.6f, 6.6f, -1, -1, -9};
+    static const float PERIOD[] = {1.8f, 5.6f, 2.2f, 5.6f, -1, -1, -9};
+    static const float SEMI[] = {1.8f, 2.4f, 2.2f, 2.4f, -1, -1, 2.2f, 5.2f, 1.6f, 6.6f, -1, -1, -9};
+    static const float SLASH[] = {3.6f, 0, .4f, 6, -1, -1, -9};
+    static const float BACKSLASH[] = {.4f, 0, 3.6f, 6, -1, -1, -9};
+    static const float QUOTE[] = {2, 0, 2, 1.8f, -1, -1, -9};
+    static const float GRAVE[] = {1.4f, 0, 2.6f, 1.4f, -1, -1, -9};
+    static const float LBRACKET[] = {2.8f, 0, 1.2f, 0, 1.2f, 6, 2.8f, 6, -1, -1, -9};
+    static const float RBRACKET[] = {1.2f, 0, 2.8f, 0, 2.8f, 6, 1.2f, 6, -1, -1, -9};
     switch (ch) {
-    case 'L': return L; case 'R': return R; case 'B': return B; case 'T': return T; case '1': return ONE; case '2': return TWO;
+    case 'A': return A; case 'B': return B; case 'C': return C; case 'D': return D; case 'E': return E; case 'F': return F;
+    case 'G': return G; case 'H': return H; case 'I': return I; case 'J': return J; case 'K': return K; case 'L': return L;
+    case 'M': return M; case 'N': return N; case 'O': return O; case 'P': return P; case 'Q': return Q; case 'R': return R;
+    case 'S': return S; case 'T': return T; case 'U': return U; case 'V': return V_; case 'W': return W; case 'X': return X;
+    case 'Y': return Y; case 'Z': return Z;
+    case '0': return ZERO; case '1': return ONE; case '2': return TWO; case '3': return THREE; case '4': return FOUR;
+    case '5': return FIVE; case '6': return SIX; case '7': return SEVEN; case '8': return EIGHT; case '9': return NINE;
+    case '\1': return UP; case '\2': return DOWN; case '\3': return LEFT; case '\4': return RIGHT;
+    case '-': return MINUS; case '+': return PLUS; case '=': return EQUALS; case ',': return COMMA; case '.': return PERIOD;
+    case ';': return SEMI; case '/': return SLASH; case '\\': return BACKSLASH; case '\'': return QUOTE; case '`': return GRAVE;
+    case '[': return LBRACKET; case ']': return RBRACKET;
     }
     return NULL;
+}
+#undef RING
+
+// The name a key gets on its icon, up to 3 characters glyph_strokes has; "" = unbound (the game's glyph stays)
+static void key_text(int sc, char out[4]) {
+    static const struct { int16_t sc; char s[4]; } named[] = {
+        {SDL_SCANCODE_RETURN, "ENT"}, {SDL_SCANCODE_KP_ENTER, "ENT"}, {SDL_SCANCODE_ESCAPE, "ESC"},
+        {SDL_SCANCODE_BACKSPACE, "BKS"}, {SDL_SCANCODE_TAB, "TAB"}, {SDL_SCANCODE_SPACE, "SPC"},
+        {SDL_SCANCODE_CAPSLOCK, "CAP"}, {SDL_SCANCODE_LSHIFT, "SFT"}, {SDL_SCANCODE_RSHIFT, "SFT"},
+        {SDL_SCANCODE_LCTRL, "CTL"}, {SDL_SCANCODE_RCTRL, "CTL"}, {SDL_SCANCODE_LALT, "ALT"}, {SDL_SCANCODE_RALT, "ALT"},
+        {SDL_SCANCODE_INSERT, "INS"}, {SDL_SCANCODE_DELETE, "DEL"}, {SDL_SCANCODE_HOME, "HOM"}, {SDL_SCANCODE_END, "END"},
+        {SDL_SCANCODE_PAGEUP, "PGU"}, {SDL_SCANCODE_PAGEDOWN, "PGD"}, {SDL_SCANCODE_UP, "\1"}, {SDL_SCANCODE_DOWN, "\2"},
+        {SDL_SCANCODE_LEFT, "\3"}, {SDL_SCANCODE_RIGHT, "\4"}, {SDL_SCANCODE_KP_PLUS, "+"}, {SDL_SCANCODE_KP_MINUS, "-"},
+    };
+    out[0] = out[1] = 0;
+    if (sc <= 0 || sc >= SDL_SCANCODE_COUNT) return;
+    if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) { out[0] = (char)('A' + sc - SDL_SCANCODE_A); return; }
+    if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_0) { out[0] = sc == SDL_SCANCODE_0 ? '0' : (char)('1' + sc - SDL_SCANCODE_1); return; }
+    if (sc >= SDL_SCANCODE_KP_1 && sc <= SDL_SCANCODE_KP_0) {
+        snprintf(out, 4, "N%c", sc == SDL_SCANCODE_KP_0 ? '0' : (char)('1' + sc - SDL_SCANCODE_KP_1));
+        return;
+    }
+    if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F12) { snprintf(out, 4, "F%d", sc - SDL_SCANCODE_F1 + 1); return; }
+    for (size_t i = 0; i < sizeof named / sizeof *named; i++)
+        if (named[i].sc == sc) { memcpy(out, named[i].s, 4); return; }
+    int k = 0;  // the rest: what SDL calls it, the characters there are glyphs for ("/", "Right GUI" -> "RIG")
+    for (const char *n = SDL_GetScancodeName((SDL_Scancode)sc); n && *n && k < 3; n++) {
+        char c = (char)toupper((unsigned char)*n);
+        if (glyph_strokes(c)) out[k++] = c;
+    }
+    out[k] = 0;
 }
 static float sd_text(V p, const char *s, V c, float hgt) {
     int n = (int)strlen(s);
@@ -119,7 +223,7 @@ static float sd_text(V p, const char *s, V c, float hgt) {
     return d;
 }
 
-enum { I_SOUTH, I_EAST, I_WEST, I_NORTH, I_LB, I_RB, I_LT, I_RT, I_START, I_BACK, NICON };
+enum { I_SOUTH, I_EAST, I_WEST, I_NORTH, I_LB, I_RB, I_LT, I_RT, I_START, I_BACK, I_KEY, NICON };
 static int icon_of(int host) {
     switch (host) {
     case SDL_GAMEPAD_BUTTON_SOUTH: return I_SOUTH;
@@ -136,8 +240,8 @@ static int icon_of(int host) {
     return -1;
 }
 
-// Icon `ic` of look `st` at pixel p of a w x h box (upright)
-static float sd_icon(int st, int ic, V p, float w, float h) {
+// Icon `ic` of look `st` at pixel p of a w x h box (upright); I_KEY: `key` (key_text) on a key
+static float sd_icon(int st, int ic, V p, float w, float h, const char *key) {
     V c = {w / 2, h / 2};
     float m = fminf(w, h), t = .055f * m, base, cut = 1e9f;
     static const char *const xb_text[] = {[I_LB] = "LB", [I_RB] = "RB", [I_LT] = "LT", [I_RT] = "RT"};
@@ -146,8 +250,8 @@ static float sd_icon(int st, int ic, V p, float w, float h) {
         base = len(p.x - c.x, p.y - c.y) - m * .48f;
     } else if (ic == I_START || ic == I_BACK) {                              // PlayStation's small pill buttons
         base = sd_rbox(p, c, w * .46f, h * .3f, h * .3f);
-    } else {                                                                 // shoulder (squarer) / trigger (rounder)
-        base = sd_rbox(p, c, w / 2 - .5f, h / 2 - .5f, (ic >= I_LT ? .32f : .2f) * m);
+    } else {                                                                 // shoulder, key (squarer) / trigger (rounder)
+        base = sd_rbox(p, c, w / 2 - .5f, h / 2 - .5f, (ic == I_LT || ic == I_RT ? .32f : .2f) * m);
     }
     switch (ic) {
     case I_SOUTH: case I_EAST: case I_WEST: case I_NORTH:  // (PlayStation: Xbox's are the game's letters)
@@ -168,6 +272,11 @@ static float sd_icon(int st, int ic, V p, float w, float h) {
     case I_LB: case I_RB: case I_LT: case I_RT:
         cut = sd_text(p, st == 1 ? xb_text[ic] : ps_text[ic], c, .5f * h);
         break;
+    case I_KEY: {  // as tall as the shoulders' text, smaller as the name gets longer (70% of the key's width)
+        int n = (int)strlen(key);
+        cut = sd_text(p, key, c, fminf(.5f * h, .7f * w * 6 / (n * 4 + (n - 1) * 1.6f)));
+        break;
+    }
     case I_START:  // three lines (Xbox: Menu; PlayStation: Options)
         for (int i = -1; i <= 1; i++) {
             float y = c.y + i * (st == 1 ? .15f * m : .12f * h), x = st == 1 ? .2f * m : .16f * w;
@@ -273,7 +382,9 @@ void texpatch_apply(int id, uint32_t lv, uint8_t *blocks, uint32_t w, uint32_t h
     if (st == 1)
         for (int i = 0; i < 4; i++) letter[i] = read_alpha(blocks, row, g[S_A + i]);
     for (int s = 0; s < NSLOT; s++) {
-        int ic = icon_of(bind_prompt_host(bind_of[s]));
+        char key[4] = "";
+        if (st == 3) key_text(g_bind_key[bind_of[s]], key);
+        int ic = st == 3 ? (key[0] ? I_KEY : -1) : icon_of(bind_prompt_host(bind_of[s]));
         if (ic < 0) continue;
         Rect box = s == S_MINUS ? sheets[id].minus_box : g[s];
         int x1 = (g[s].x < box.x ? g[s].x : box.x) & ~3, y1 = (g[s].y < box.y ? g[s].y : box.y) & ~3;
@@ -303,7 +414,7 @@ void texpatch_apply(int id, uint32_t lv, uint8_t *blocks, uint32_t w, uint32_t h
             for (int py = box.y; py < box.y + box.h; py++)
                 for (int px = box.x; px < box.x + box.w; px++) {
                     V p = {px - box.x + .5f, box.y + box.h - py - .5f};  // (stored upside down)
-                    float v = .5f - sd_icon(st, ic, p, (float)box.w, (float)box.h);
+                    float v = .5f - sd_icon(st, ic, p, (float)box.w, (float)box.h, key);
                     a[((py - y1) * rw + (px - x1)) * 4 + 3] = (uint8_t)(255 * (v < 0 ? 0 : v > 1 ? 1 : v) + .5f);
                 }
         }

@@ -749,6 +749,7 @@ static bool toggle(const char *label, bool *v) {
 
 extern "C" void renderer_get_scale(float *sx, float *sy);
 extern "C" int input_pad_family(void);  // runtime/hle/input.c
+extern "C" bool input_keyboard_prompts(void);
 extern "C" double output_scale_dynamic_factor(void);
 
 static void tab_display(void) {
@@ -1029,9 +1030,9 @@ static void tab_about(void) {
     {
         static const char *const fam[] = {"Nintendo", "Xbox", "PlayStation"};
         char autol[64];
-        snprintf(autol, sizeof autol, "Auto (%s)", fam[input_pad_family() % 3]);
-        const char *names[] = {autol, "Nintendo", "Xbox", "PlayStation"};
-        choice("Button icons", &g_settings.prompts, names, 4);
+        snprintf(autol, sizeof autol, "Auto (%s)", input_keyboard_prompts() ? "Keyboard" : fam[input_pad_family() % 3]);
+        const char *names[] = {autol, "Nintendo", "Xbox", "PlayStation", "Keyboard"};
+        choice("Button icons", &g_settings.prompts, names, 5);
     }
     ImGui::Spacing();
     header("System language");

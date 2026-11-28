@@ -180,7 +180,7 @@ static bool test_event(const SDL_Event *e) {
 // Scripted test runs ignore the user's own input (a key or stick touched while a test drives Link spoils it):
 // LARECOMP_NO_USER_INPUT=1, on by default whenever LARECOMP_INPUT / LARECOMP_DOORJUMP_TEST / LARECOMP_PLACE is set
 // (or LARECOMP_HOST_INPUT / LARECOMP_BIND_TEST; LARECOMP_NO_USER_INPUT=0 lets it through again).
-bool input_user_blocked(const SDL_Event *e) {
+static bool scripted_run(void) {
     static int on = -1;
     if (on < 0) {
         const char *v = getenv("LARECOMP_NO_USER_INPUT");
@@ -188,7 +188,10 @@ bool input_user_blocked(const SDL_Event *e) {
                                  getenv("LARECOMP_HOST_INPUT") || getenv("LARECOMP_BIND_TEST") || padscript_active());
         if (on) LOG("[input] scripted run: keyboard, mouse and controllers ignored\n");
     }
-    if (!on) return false;
+    return on;
+}
+bool input_user_blocked(const SDL_Event *e) {
+    if (!scripted_run()) return false;
     if (test_event(e)) return false;  // (LARECOMP_HOST_INPUT type: / sdlkey: / sdlpad: - the test's own presses)
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: case SDL_EVENT_TEXT_INPUT: case SDL_EVENT_TEXT_EDITING:
@@ -215,7 +218,15 @@ static int family_of(SDL_Gamepad *g) {
     }
     return 0;
 }
+// Auto button prompts show the keyboard's keys (texpatch.c) without a controller as player 1's and after a bound key
+// is pressed; a press or tilt on player 1's controller goes back to its look.
+static _Atomic bool kb_prompts = true;
+static void set_kb_prompts(bool on) {
+    if (on != kb_prompts) LOG("[input] button prompts: %s\n", on ? "keyboard" : "controller");
+    kb_prompts = on;
+}
 static void note_family(void) {
+    set_kb_prompts(pad == NULL);
     pad_connected = pad != NULL;
     int f = family_of(pad);
     if (f != pad_family) LOG("[input] button prompts: %s controller\n", f == 1 ? "Xbox" : f == 2 ? "PlayStation" : "Nintendo / other");
@@ -229,6 +240,13 @@ int input_pad_family(void) {
         env = !e ? -1 : !strcmp(e, "xbox") ? 1 : !strcmp(e, "playstation") || !strcmp(e, "ps") ? 2 : 0;
     }
     return env >= 0 ? env : pad_family;
+}
+// (LARECOMP_PAD_TYPE=keyboard forces them, another type rules them out; scripted runs and touch screens: never)
+bool input_keyboard_prompts(void) {
+    extern bool touchpad_visible(void);  // runtime/ui/touchpad.mm
+    const char *e = getenv("LARECOMP_PAD_TYPE");
+    if (e) return !strcmp(e, "keyboard");
+    return kb_prompts && !scripted_run() && !touchpad_visible();
 }
 
 bool input_gamepad_connected(void) { return pad_connected; }
@@ -534,6 +552,9 @@ void input_handle_event(const SDL_Event *e) {
     case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP:
         if (e->type == SDL_EVENT_KEY_DOWN && e->key.scancode == SDL_SCANCODE_F9 && !e->key.repeat) g_debug_frame_request = 1;
         if (e->key.scancode < SDL_SCANCODE_COUNT) keys_down[e->key.scancode] = e->type == SDL_EVENT_KEY_DOWN;
+        if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat)
+            for (int i = 0; i < BIND_KEY_COUNT; i++)
+                if (g_bind_key[i] == (int)e->key.scancode) set_kb_prompts(true);
         recompute_keyboard();
         break;
     case SDL_EVENT_GAMEPAD_ADDED:
@@ -554,6 +575,9 @@ void input_handle_event(const SDL_Event *e) {
         recompute_pad();
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        if (pad && e->gdevice.which == SDL_GetGamepadID(pad) &&
+            (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || (e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && abs(e->gaxis.value) > 16000)))
+            set_kb_prompts(false);
         recompute_pad();
         for (int i = 0; i < EXTRA_PADS; i++)
             if (extra_pad[i]) recompute_extra(i);

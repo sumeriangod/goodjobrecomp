@@ -8,7 +8,7 @@ on Vulkan. Nothing is emulated at run time.
 On top of the original game it adds:
 
 - **Internal resolution up to 4x**, SMAA, and FSR 1 when upscaling
-- **Button icons that follow your controller**: Xbox, PlayStation or Nintendo, picked automatically or in the menu
+- **Button icons that follow your controller**: Xbox, PlayStation, Nintendo or your keyboard's keys, picked automatically or in the menu
 - **No keys or firmware needed**: setup reads the game files you extracted yourself
 
 > **Offline only.** Only the offline game works: online play and local wireless don't (see [Status](#status)).
@@ -100,7 +100,7 @@ Standard font.
 | Feature | Status |
 |---|---|
 | Title, menus, boards (offline) | Working |
-| Button icons for your controller (Xbox / PlayStation / Nintendo) | Working: automatic, or set in the menu |
+| Button icons for your controller (Xbox / PlayStation / Nintendo / keyboard) | Working: automatic, or set in the menu |
 | Players 2-4 | Each further controller is the next player; not tested with this game yet |
 | Online play | Not supported (the game also asks for an update it doesn't have) |
 | Local wireless | Not supported |
