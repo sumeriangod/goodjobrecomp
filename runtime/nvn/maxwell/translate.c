@@ -2305,6 +2305,13 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     if (c->uses_rscale) {  // (GLSL: vertex stages too; the renderer binds it for every stage that declares it)
         sp(&s, "layout(std140, set = %d, binding = 18) uniform RScale { vec4 rscale[%d]; };\n", set,
            key && key->flip_x ? 66 : 65);  // ([65]: mirror mode's render target width)
+        // Fragment shaders: a guest texel coordinate usually comes from the guest frag coord (a full-screen pass reading
+        // the 3D image): add this fragment's place inside its guest pixel, so each host pixel reads its own texel. The
+        // texel centre alone gave every 2x2 (4x4 at 4x) block one texel: MPS's 3D as blocky as 1080p at any scale.
+        if (stage == STAGE_FRAGMENT)
+            sp(&s, "uvec2 rscf(uvec2 c, vec4 s) { if (s.x == 1.0f && s.y == 1.0f) return c; "
+                   "vec2 f = fract((gl_FragCoord.xy - rscale[0].zw) / rscale[0].xy); return uvec2(floor((vec2(c) + f) * s.xy)); }\n"
+                   "#define rsc rscf\n");
         info->uses_rscale = true;
     }
     bool tint = stage == STAGE_FRAGMENT && !dbg && (c->omap_target & 0x7) == 0x7 && (!key || key->rt_kind[0] == 0);
