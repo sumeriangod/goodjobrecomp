@@ -1,10 +1,11 @@
-# Mario Party Superstars (title 01006FE013472000), version 1.0.0: what the shared Makefile needs to know.
+# Mario Party Superstars (title 01006FE013472000), versions 1.1.1 and 1.1.0: what the shared Makefile needs to know.
 GAME_ID        := mps
 GAME_TITLE     := Mario Party Superstars
 GAME_MOBILE_TITLE := MP Superstars
 GAME_BUNDLE_ID := org.local.mpsrecomp
 GAME_TITLE_ID  := 0x01006FE013472000
-GAME_DISPLAY_VERSION := 1.0.0
+# (the newest taken: a 1.1.0 game is told 1.1.1 too; am GetDisplayVersion, online tokens)
+GAME_DISPLAY_VERSION := 1.1.1
 # No movie playback: the game ships no videos (no romfs movie/ folder, none in its .bea archives; the opening is
 # real-time 3D), though subsdk1 (the SDK's multimedia player) and main's BEXMovieMgr are linked in
 GAME_MOVIES    := 0
@@ -26,7 +27,7 @@ GAME_HLE       := games/mps/hle_symbols.txt
 GAME_PATCHES   := games/mps/patches.py
 GAME_PATCH_DEPS :=
 
-# Your own game, extracted (a folder with exefs/ and romfs/ of v1.0.0): `make mps DUMP=<that folder>` (or `make setup`)
+# Your own game, extracted (a folder with exefs/ and romfs/ of 1.1.1 or 1.1.0): `make mps DUMP=<that folder>` (or `make setup`)
 # checks it and lays it out in $(GAMEFILES); `make gen` reads $(GAMEFILES) (DATA=<folder with extracted/> to use another)
 DUMP           ?= $(HOME)/mps-extracted
 SETUP_ARGS     ?= --source "$(DUMP)"

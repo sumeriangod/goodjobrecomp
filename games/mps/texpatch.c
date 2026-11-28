@@ -1,6 +1,6 @@
 // MPS's button icons in the Xbox / PlayStation look (runtime/nvn/texpatch.h; the menu's "Button icons", Auto: the
 // controller SDL reports). The game draws them as glyphs of its three "extension" fonts (Parts.lyt hsfont_large /
-// middle / small_extension.bffnt): one BC7 sheet each, found by the hash of its first 64 KiB as uploaded (v1.0.0).
+// middle / small_extension.bffnt): one BC7 sheet each, found by the hash of its first 64 KiB as uploaded (1.1.0).
 // On upload the glyphs of A B X Y, L R ZL ZR, + and - are redrawn for the host button each one is bound to
 // (bind_prompt_host: remaps follow): Xbox's face buttons are a dark disc with the game's own letter in the button's
 // colour (green A, red B, blue X, yellow Y); the rest is drawn here (white shapes with the symbol cut out, as the

@@ -3,7 +3,7 @@
 # the setup screen (runtime/ui/launcher.mm) makes everything game-specific on the player's machine from their own dump.
 #   python/        a Python 3.12 of its own, with capstone, unicorn and lz4 (tools/fetch_python.sh)
 #   tools/         the recompiler (gen.py, gen_nros.py and their modules) and the game's setup script (setup.py,
-#                  versions.py: the known v1.0.0 build ids and hashes)
+#                  versions.py: the known build ids and hashes)
 #   gamelib-src/   the headers the game code is compiled against, its entry file, the HLE list
 #   zig/           the compiler the game code is built with (tools/fetch_zig.sh)
 #   licenses/      third-party licenses; THIRD-PARTY.txt says which is which
@@ -77,13 +77,15 @@ write_readme() {
     cat > "$f" <<EOF
 Mario Party Superstars (recompiled) $ver ($target)
 
-Mario Party Superstars v1.0.0, recompiled for your computer from YOUR OWN game. Nothing of the game is in this
-download: you bring your extracted game files, and the setup screen prepares everything from them, on your machine.
+Mario Party Superstars 1.1.1 or 1.1.0, recompiled for your computer from YOUR OWN game. Nothing of the game is in
+this download: you bring your extracted game files, and the setup screen prepares everything from them, on your
+machine.
 
 1. Start $run.
-2. The setup screen asks for a folder with your game's extracted ExeFS and RomFS (version 1.0.0, without updates).
+2. The setup screen asks for a folder with your game's extracted ExeFS and RomFS, extracted with the update applied
+   (version 1.1.1, the update the console downloads, or 1.1.0; the game alone, 1.0.0, isn't enough).
    NSP / XCI files aren't read: no keys or firmware are needed. Your computer's fonts stand in for the console's.
-3. Press "Set up and play". The first time it checks your files against the known 1.0.0 version, lays them out and
+3. Press "Set up and play". The first time it checks your files against the known versions, lays them out and
    recompiles the game code (a few minutes to half an hour), then the game starts. Later starts go straight to the
    game. The overlay menu (F1 / Esc) > Game files brings the setup back.
 

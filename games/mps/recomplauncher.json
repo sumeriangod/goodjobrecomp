@@ -6,9 +6,8 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Mario Party Superstars 1.0.0 (no update): a folder with its extracted ExeFS and RomFS",
-      "formats": [{ "type": "folder" }],
-      "check": { "nup_build_id": "0413a570bf2b3aa7741c20559ff7b8fa314adbf9" }
+      "label": "Mario Party Superstars with its update applied (1.1.1 or 1.1.0): a folder with its extracted ExeFS and RomFS",
+      "formats": [{ "type": "folder" }]
     }
   ],
   "prepare": {

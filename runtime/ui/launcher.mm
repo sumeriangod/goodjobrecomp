@@ -7,7 +7,7 @@
 //      and RomFS. games/smm2/setup.py checks the version (build ids and hashes of the player's own files against
 //      games/smm2/versions.py), extracts NSP / XCI with hactool and the player's prod.keys, and lays the files out in
 //      <data>/extracted. Another game: its words in launcher_game.h's launcher_game(), its files in
-//      games/<game>/setup.py and versions.py (Mario Party Superstars 1.0.0: games/mps/).
+//      games/<game>/setup.py and versions.py (Mario Party Superstars 1.1.1 / 1.1.0: games/mps/).
 //   2. prod.keys and the firmware (the console's system NCAs): games/smm2/sysdata.py copies the shared fonts (the game
 //      stops at the title screen without them) and a few system data archives into <data>/fonts, <data>/sysdata.
 //      The keys are read where they are, by hactool only: never copied, logged or shown.
@@ -186,12 +186,21 @@ static std::string nso_build_id(const std::string &path) {
     return s;
 }
 static bool starts_with(const std::string &s, const char *p) { return s.compare(0, strlen(p), p) == 0; }
+// The version a main build id is, of those the recomp takes (launcher_game.h); NULL: none of them
+static const char *taken_version(const std::string &id) {
+    const LauncherGame *lg = launcher_game();
+    if (id.empty()) return NULL;
+    if (starts_with(id, lg->main_build_id)) return lg->version;
+    for (const char *const *v = lg->more_versions; v && v[0]; v += 2)
+        if (starts_with(id, v[0])) return v[1];
+    return NULL;
+}
 
 // ------------------------------------------------------------------ what's ready
 static std::string g_root;  // <data>/extracted
 
 static bool game_files_ok(const std::string &root) {
-    return starts_with(nso_build_id(root + SEP "exefs" SEP "main"), launcher_game()->main_build_id) && dir_exists(root + SEP "romfs") &&
+    return taken_version(nso_build_id(root + SEP "exefs" SEP "main")) && dir_exists(root + SEP "romfs") &&
            file_exists(root + SEP "exefs" SEP "main.npdm");
 }
 // (relative: the data root is the working directory; extracted_only: the computer's fonts, never copied)
@@ -284,10 +293,13 @@ static Check check_game_source(const std::string &p) {
         std::string id = nso_build_id(p + pl + SEP "main");
         if (id.empty()) continue;
         const LauncherGame *lg = launcher_game();
-        if (starts_with(id, lg->main_build_id)) c.text = std::string("folder: game code ") + lg->version;
+        if (const char *v = taken_version(id)) c.text = std::string("folder: game code ") + v;
         else if (lg->base_build_id && starts_with(id, lg->base_build_id))
-            c.text = std::string("folder: game code 1.0.0 - also add the ") + lg->version + " update", c.warn = true;
-        else c.text = "folder: game code of another version", c.warn = true;
+            c.text = lg->extracted_only
+                         ? std::string("folder: game code 1.0.0, without its update - extract it with the ") + lg->version + " update applied"
+                         : std::string("folder: game code 1.0.0 - also add the ") + lg->version + " update",
+            c.warn = true;
+        else c.text = "folder: game code of another version (build " + id.substr(0, 16) + ")", c.warn = true;
         return c;
     }
     c.text = "folder, searched when set up";
@@ -565,9 +577,9 @@ static void *job_thread(void *) {
             fail(0, "The game files weren't set up", "Check the files you chose and try again.", logs + SEP "setup.log");
             return NULL;
         }
-        set_step(0, DONE, std::string(GAME_TITLE " ") + launcher_game()->version);
+        set_step(0, DONE, std::string(GAME_TITLE " ") + taken_version(nso_build_id(root + SEP "exefs" SEP "main")));
     } else {
-        set_step(0, SKIPPED, std::string("already set up: " GAME_TITLE " ") + launcher_game()->version);
+        set_step(0, SKIPPED, std::string("already set up: " GAME_TITLE " ") + taken_version(nso_build_id(root + SEP "exefs" SEP "main")));
     }
     g_progress = 0.2f;
 

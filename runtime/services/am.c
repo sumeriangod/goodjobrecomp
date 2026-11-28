@@ -7,8 +7,29 @@
 #include "../net/netcfg.h"
 #include "../net/nextendo.h"
 #include "../settings.h"
+#include "../ui/launcher_game.h"
 
 #define AM_NO_MESSAGE MAKE_RESULT(128, 3)
+
+// GetDisplayVersion: the version of the game set up, by the build id of extracted/exefs/main (the data root is the
+// working directory) among the versions the recomp takes (launcher_game.h); else GAME_DISPLAY_VERSION
+static const char *display_version(void) {
+    static char v[0x10];
+    if (v[0]) return v;
+    snprintf(v, sizeof v, "%s", GAME_DISPLAY_VERSION);
+    uint8_t h[0x60];
+    char id[0x41] = "";
+    FILE *f = fopen("extracted/exefs/main", "rb");
+    if (f && fread(h, 1, sizeof h, f) == sizeof h && !memcmp(h, "NSO0", 4))
+        for (int i = 0; i < 0x20; i++) snprintf(id + i * 2, 3, "%02x", h[0x40 + i]);
+    if (f) fclose(f);
+    const LauncherGame *lg = launcher_game();
+    if (id[0] && lg->main_build_id && !strncmp(id, lg->main_build_id, strlen(lg->main_build_id)))
+        snprintf(v, sizeof v, "%s", lg->version);
+    for (const char *const *m = lg->more_versions; id[0] && m && m[0]; m += 2)
+        if (!strncmp(id, m[0], strlen(m[0]))) snprintf(v, sizeof v, "%s", m[1]);
+    return v;
+}
 #define AM_NO_DATA MAKE_RESULT(128, 2)
 
 static uint32_t msg_event_r, msg_event_w;
@@ -284,7 +305,7 @@ static void application_functions(Service *s, IpcReq *req, IpcResp *resp) {
     }
     case 23:  // GetDisplayVersion (the title screen shows it)
         memset(resp->data, 0, 0x10);
-        snprintf((char *)resp->data, 0x10, "%s", GAME_DISPLAY_VERSION);
+        snprintf((char *)resp->data, 0x10, "%s", display_version());
         resp_size(resp, 0x10);
         break;
     case 40: OUT(uint8_t, 0) = 0; resp_size(resp, 1); break;  // NotifyRunning

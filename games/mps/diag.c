@@ -4,12 +4,12 @@
 #include "hle.h"
 
 // bex::SystemMain::InitializeSystem() starts with `try { throw DummyException(); } catch (...) {}` (warming up the
-// exception machinery): the landing pad is the throw's own return address.
-#define DUMMY_THROW_RET (MAIN_BASE + 0x307cb0ull)
+// exception machinery): the landing pad is the throw's own return address (1.1.0: main+0x307cb0). Known by its type
+// alone, a class local to that function, so the same code serves 1.1.0 and 1.1.1 (their main differs).
 #define DUMMY_TYPE "ZN3bex10SystemMain16InitializeSystemEvE14DummyException"
-// bex's fibers all run main+0x134110: `try { task->Run(); } catch (...) {} return nullptr;`. A task told to stop
-// (its yield returning with the flag at +0xa8 set) throws FiberReturnException to unwind to that catch.
-#define FIBER_FN (MAIN_BASE + 0x134110ull)
+// bex's fibers all run one function (1.1.0: main+0x134110): `try { task->Run(); } catch (...) {} return nullptr;`. A
+// task told to stop (its yield returning with the flag at +0xa8 set) throws FiberReturnException to unwind to that
+// catch; only bex's fibers throw it.
 #define FIBER_RETURN_TYPE "N3bex20FiberReturnExceptionE"
 
 // main's C++ throws (its PLT import of __cxa_throw binds here, runtime/loader.c resolve()): the runtime has no guest
@@ -19,7 +19,7 @@
 HLE_FUNC("__cxa_throw", mps_cxa_throw) {
     uint64_t obj = c->x[0], ti = c->x[1], caller = c->x[30];
     const char *type = ti ? *(const char **)(ti + 8) : "?";  // std::type_info: vtable, then the mangled name
-    if (caller == DUMMY_THROW_RET && !strcmp(type, DUMMY_TYPE)) {
+    if (!strcmp(type, DUMMY_TYPE)) {
         // libc++abi's __cxa_exception sits before the object (offsets as its __cxa_begin_catch reads them), its
         // _Unwind_Exception last: fill in what __cxa_throw would, then enter the landing pad as the unwinder does
         uint64_t hdr = obj - 0x80, unwind = obj - 0x20;
@@ -33,7 +33,7 @@ HLE_FUNC("__cxa_throw", mps_cxa_throw) {
         return;
     }
     uint64_t fiber = fiber_current(c);
-    if (!strcmp(type, FIBER_RETURN_TYPE) && fiber && *(uint64_t *)(uintptr_t)(fiber + 0x28) == FIBER_FN) {
+    if (!strcmp(type, FIBER_RETURN_TYPE) && fiber) {
         // shortcut: the fiber's frames are dropped, not unwound (their destructors don't run): its catch returns
         // nullptr, so the fiber ends and the thread's own context goes on
         fiber_exit(c, 0);

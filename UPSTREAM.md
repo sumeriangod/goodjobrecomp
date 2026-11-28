@@ -1,7 +1,7 @@
 # Upstream projects
 
 This repository is **SMM2 Recomp**'s `recomp/` (the recompiler, the shared runtime and the build), taken at commit
-`d532a4f` (2026-11-18) and retargeted to *Mario Party Superstars* v1.0.0: `games/mps/` replaces `games/smm2/`, and the
+`d532a4f` (2026-11-18) and retargeted to *Mario Party Superstars* 1.1.x: `games/mps/` replaces `games/smm2/`, and the
 Super Mario Maker parts outside `recomp/` (course formats, simulator, server, docs) are left out. SMM2 Recomp is
 GPL-3.0-or-later, so this is too (`LICENSE`). SMM2 Recomp was itself a fork of **LAS Recomp**, retargeted from
 *Link's Awakening* to *Super Mario Maker 2* v3.0.3; the rest of this file is SMM2 Recomp's account of that fork.

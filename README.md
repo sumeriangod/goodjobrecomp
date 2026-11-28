@@ -1,6 +1,6 @@
 # MPS Recomp
 
-A native Windows port of **Mario Party Superstars** (v1.0.0, title 01006FE013472000), made by **static
+A native Windows port of **Mario Party Superstars** (v1.1.1 or v1.1.0, title 01006FE013472000), made by **static
 recompilation**. The game's AArch64 code (its executable and its 126 NROs) is translated to C ahead of time and
 compiled for your machine. A native runtime stands in for the Switch's system services, and the game's graphics run
 on Vulkan. Nothing is emulated at run time.
@@ -33,9 +33,10 @@ them, recompiles the game code on your computer, and then runs it.
 
 2. **Unpack it and start `mpsrecomp.exe`.** Windows keeps everything in the unpacked folder, so put it somewhere
    writable (Documents or Desktop, not Program Files).
-3. **Point it at your game files**: one folder with the **ExeFS and RomFS of version 1.0.0** (no update), extracted
-   from your own copy. NSP and XCI files aren't read, so no keys or firmware are needed. The version is checked
-   against the known 1.0.0 files (build ids and hashes of your own files).
+3. **Point it at your game files**: one folder with the **ExeFS and RomFS of the game with its update applied**
+   (version 1.1.1, the update the console downloads, or 1.1.0), extracted from your own copy. The game alone without
+   its update (1.0.0) isn't enough. NSP and XCI files aren't read, so no keys or firmware are needed. The version is
+   checked against the known files (build ids, and hashes where known, of your own files).
 4. **Set up and play.** The first time it lays out your files and recompiles the game code with the bundled Python
    and compiler: a few minutes to half an hour. Then the game starts, and later starts go straight to it.
 
@@ -82,8 +83,10 @@ Standard font.
   itself.
 - **Setup says "a packed game".** It reads extracted folders only: extract the game's ExeFS and RomFS into one folder
   (see [Play it](#play-it)) and choose that folder.
-- **Setup says a file "is not the v1.0.0 main" (or sdk, subsdk...).** Those files come from an update: extract the
-  base game without its update.
+- **Setup says the game files are "version 1.0.0".** That is the game without its update: extract it again with the
+  update applied (1.1.1).
+- **Setup says the game files are "version unknown" (with a build id).** They are neither 1.1.1 nor 1.1.0: report it
+  with the build id the message shows.
 - **Where are the settings?** In the overlay menu: F1 or Esc (a controller: the Home / Guide button, or − and +
   together). Video, audio, controls, button icons and game files are there.
 - **Anything else:** look at `mpsrecomp.log` (and `mpsrecomp.previous.log` after a crash), see above.
@@ -115,7 +118,7 @@ Standard font.
    way the console loads them (nn::ro).
 3. **Play.** The result is an ordinary native program that loads the game's assets straight from your files.
 
-`games/mps/` holds what is specific to this game: its identity, the known 1.0.0 files, setup, the HLE list, the
+`games/mps/` holds what is specific to this game: its identity, the known 1.1.1 / 1.1.0 files, setup, the HLE list, the
 launcher's text and the button icons.
 
 This project is derived from [SMM2 Recomp](https://github.com/smm2recomp/smm2recomp) (GPL-3.0-or-later), whose
@@ -125,7 +128,7 @@ recompiler is a fork of [LAS Recomp](https://github.com/peiikai/LASRecomp) (MIT)
 
 ### What you need
 
-- Your extracted game files: the **ExeFS and RomFS of version 1.0.0**, in one folder
+- Your extracted game files: the **ExeFS and RomFS of version 1.1.1 or 1.1.0** (the update applied), in one folder
 - WSL (Ubuntu) or Linux, with `make`, `curl` and Python 3.12 or newer: the runtime is cross-compiled for Windows
   with zig
 - About 2 GB of free disk space

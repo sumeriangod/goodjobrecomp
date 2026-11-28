@@ -1,6 +1,6 @@
 # Recomp build (forked from LAS Recomp's Makefile; see UPSTREAM.md).
 #
-#   make mps                       the whole pipeline for Mario Party Superstars v1.0.0 from your own extracted files:
+#   make mps                       the whole pipeline for Mario Party Superstars 1.1.x from your own extracted files:
 #                                  set up the game files, recompile its modules and NROs to C, build (then `make run`)
 #   make <target>                  one step: setup | gen | all | run | runtime-objs | clean-gen (GAME=mps, the default)
 #

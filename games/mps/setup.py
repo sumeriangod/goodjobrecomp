@@ -1,5 +1,5 @@
-"""Lay out the player's own Mario Party Superstars v1.0.0 files for the recomp (versions.py next to this script:
-title, version, ExeFS files, whether an update is used). The launcher gives it folders only (launcher_game.c
+"""Lay out the player's own Mario Party Superstars files (1.1.1 or 1.1.0: the game with its update applied) for the
+recomp (versions.py next to this script: title, versions, ExeFS files, the update). The launcher gives it folders only (launcher_game.c
 extracted_only); the NSP / XCI path below is kept for `make setup` from a source checkout.
 
 From extracted folders (`make setup`):
@@ -37,12 +37,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import versions  # noqa: E402
 
 EXEFS_FILES = versions.EXEFS_FILES
-BUILD_IDS = versions.BUILD_IDS[versions.VERSION]  # (make's setup and older callers)
-# The game and version are versions.py's
-V, TITLE = versions.VERSION, versions.TITLE
+BUILD_IDS = versions.BUILD_IDS[versions.VERSION]  # (its modules' names; each version's ids: versions.BUILD_IDS)
+# The game and version are versions.py's (V: the newest it takes, VS: all of them)
+V, VS, TITLE = versions.VERSION, versions.VERSIONS, versions.TITLE
 NEEDS_UPDATE = versions.UPDATE_TITLE_ID is not None  # (False: the base game's own version, no update used)
-GET_VERSION = (f'add the {V} update (its NSP, or its extracted ExeFS and RomFS)' if NEEDS_UPDATE
-               else f'choose the files of {TITLE} {V}')
+GET_VERSION = f'extract the game with its {V} update applied (the update the console downloads)'
 
 
 class SetupError(Exception):
@@ -91,51 +90,68 @@ def exefs_version(d):
         return None
 
 
+def wrong_version(exefs_dirs):
+    """The SetupError for ExeFS folders of no version the recomp takes: what they are (main's build id if unknown)."""
+    found = set()
+    for d in exefs_dirs:
+        ver = exefs_version(d)
+        found.add(ver or f'unknown (main build id {(build_id(os.path.join(d, "main")) or "?")[:16]})')
+    hint = f'The recomp takes {TITLE} {" or ".join(VS)}: {GET_VERSION}.'
+    if found == {'1.0.0'}:
+        hint = f'1.0.0 is the game without its update. {hint}'
+    return SetupError('WRONG_VERSION', f'These game files are version {", ".join(sorted(found))}', hint)
+
+
 def check_exefs(src):
-    """Raises SetupError unless src holds the ExeFS of the version (V)."""
+    """Raises SetupError unless src holds the ExeFS of a version the recomp takes (VS); returns that version."""
     for name in EXEFS_FILES:
         p = os.path.join(src, name)
         if not os.path.isfile(p):
             raise SetupError('MISSING', f'{name} is missing from the ExeFS folder {src}',
-                             f'Extract the {V} ExeFS ({", ".join(EXEFS_FILES)}) there.')
-    for name in BUILD_IDS:
+                             f'Extract the ExeFS ({", ".join(EXEFS_FILES)}) there.')
+    ver = exefs_version(src)
+    if ver not in VS:
+        raise wrong_version([src])
+    for name, want in versions.BUILD_IDS[ver].items():
         p = os.path.join(src, name)
         got = build_id(p)
         if got is None:
             raise SetupError('NOT_NSO', f'{p} is not a Switch executable', 'Choose the folder of the extracted ExeFS.')
-        if not got.startswith(BUILD_IDS[name]):
-            ver = versions.version_of_build_id(name, got)
-            if ver:
-                raise SetupError('WRONG_VERSION', f'These game files are version {ver}',
-                                 f'The recomp needs version {V}: {GET_VERSION}.')
-            raise SetupError('WRONG_VERSION', f'{name} is not {TITLE} {V} (build id {got[:16]}...)',
-                             f'Choose the files of {TITLE} {V}.')
-    for name, want in versions.EXEFS_SHA256.items():
+        if not got.startswith(want):
+            raise SetupError('WRONG_VERSION', f'{name} is not the {TITLE} {ver} one (build id {got[:16]}...)',
+                             'The ExeFS mixes versions: extract the game again.')
+    for name, want in versions.EXEFS_SHA256.get(ver, {}).items():
         if sha256(os.path.join(src, name)) != want:
-            raise SetupError('BAD_HASH', f'{name} doesn\'t match the known {V} file',
+            raise SetupError('BAD_HASH', f'{name} doesn\'t match the known {ver} file',
                              'The file may be damaged or modified (mods, cheats). Extract the game again.')
+    return ver
 
 
 def copy_exefs(src, dst, check_hashes=True):
+    """Copies the ExeFS in src to dst; returns its version."""
     if check_hashes:
         check_exefs(src)
+    ver = exefs_version(src)
+    if ver not in VS:
+        sys.exit(f'setup: {src} is not {TITLE} {" or ".join(VS)} (main is {ver or "another version"})')
     os.makedirs(dst, exist_ok=True)
     for name in EXEFS_FILES:
         p = os.path.join(src, name)
         if not os.path.isfile(p):
-            sys.exit(f'setup: {p} is missing (extract the v{V} exefs there)')
-        want = BUILD_IDS.get(name)
+            sys.exit(f'setup: {p} is missing (extract the v{ver} exefs there)')
+        want = versions.BUILD_IDS[ver].get(name)
         if want:
             got = build_id(p)
             if got is None:
                 sys.exit(f'setup: {p} is not an NSO')
             if not got.startswith(want):
-                sys.exit(f'setup: {p} is not the v{V} {name} (build id {got[:16]}..., want {want[:16]}...)')
+                sys.exit(f'setup: {p} is not the v{ver} {name} (build id {got[:16]}..., want {want[:16]}...)')
         q = os.path.join(dst, name)
         if not (os.path.exists(q) and os.path.getsize(q) == os.path.getsize(p)
                 and os.path.getmtime(q) >= os.path.getmtime(p)):
             shutil.copy2(p, q)
-    print(f'setup: exefs ok ({", ".join(EXEFS_FILES)})')
+    print(f'setup: exefs ok, {TITLE} {ver} ({", ".join(EXEFS_FILES)})')
+    return ver
 
 
 # ------------------------------------------------------------------ RomFS
@@ -561,26 +577,26 @@ def scan_sources(sources, out=None):
 def setup_from_sources(sources, out, keys, hactool, check_hashes=True):
     say('step', 'Looking at the game files')
     exefs, romfs, containers = scan_sources(sources, out)
-    good = [d for d in exefs if exefs_version(d) == V]
+    def taken():  # (newest version first)
+        return sorted((d for d in exefs if exefs_version(d) in VS), key=lambda d: VS.index(exefs_version(d)))
+    good = taken()
     stage = os.path.join(out, '.extract')
     extracted = None
     if containers and not (good and romfs):
         hac = Hactool(hactool, keys)
         extracted = extract_containers(containers, hac, stage)
         exefs.append(extracted['exefs'])
-        good = [d for d in exefs if exefs_version(d) == V]
+        good = taken()
     if not good:
-        vers = sorted({exefs_version(d) or 'unknown' for d in exefs})
-        if exefs and vers != ['unknown']:
-            raise SetupError('WRONG_VERSION', f'These game files are version {", ".join(vers)}',
-                             f'The recomp needs version {V}: {GET_VERSION}.')
+        if exefs:
+            raise wrong_version(exefs)
         raise SetupError('NO_EXEFS', 'No game code (ExeFS) found in the chosen files',
                          f'Choose the folder with the game\'s extracted ExeFS ({", ".join(EXEFS_FILES)}) and RomFS.')
     say('step', 'Checking the game version')
     say('progress', '0.62')
     ex = good[0]
-    copy_exefs(ex, os.path.join(out, 'exefs'), check_hashes)
-    say('found', f'ExeFS: {TITLE} {V} (build ids and hashes match)')
+    ver = copy_exefs(ex, os.path.join(out, 'exefs'), check_hashes)
+    say('found', f'ExeFS: {TITLE} {ver} (build ids' + (' and hashes match)' if versions.EXEFS_SHA256.get(ver) else ' match)'))
 
     say('step', 'Setting up the game data')
     dst = os.path.join(out, 'romfs')
@@ -609,7 +625,7 @@ def setup_from_sources(sources, out, keys, hactool, check_hashes=True):
     say('found', f'RomFS: {n} files')
     with open(os.path.join(out, 'setup.json'), 'w', encoding='utf-8') as f:
         # (sources as given: the launcher compares them with what the player chose)
-        json.dump({'version': V, 'sources': list(sources), 'exefs': os.path.abspath(ex),
+        json.dump({'version': ver, 'sources': list(sources), 'exefs': os.path.abspath(ex),
                    'romfs': [os.path.abspath(d) for d in layers] if not extracted else ['extracted'],
                    'build_ids': {m: build_id(os.path.join(out, 'exefs', m)) for m in BUILD_IDS},
                    'time': time.strftime('%Y-%m-%dT%H:%M:%S')}, f, indent=1, ensure_ascii=False)
