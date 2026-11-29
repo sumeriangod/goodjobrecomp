@@ -38,11 +38,13 @@ const char *const g_theme_names[N_THEMES] = {"Default", "NES"};
 // The game's own text languages: its RomFS carries these per region (regionUS/USen|USes|USfr, regionEU/EUen|EUes|...,
 // regionJP/JPja, regionKR/KRkr, regionTW/TWch, regionCN/CNch), and the game picks one from the system language it
 // reads back (runtime/services/am.c), exactly as it does on the console. Codes as the Switch reports them.
-const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "es", "fr", "de", "it", "nl", "ru", "ko",
-                                                   "zh-CN", "zh-TW"};
-const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English", "Spanish", "French", "German",
-                                                   "Italian", "Dutch", "Russian", "Korean", "Chinese (Simplified)",
-                                                   "Chinese (Traditional)"};
+// (MPS: as its system voices, romfs Archive/sound~subarc_sysvoi_*. Not en-GB: the game plays it as en-US, voices too)
+const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "es", "es-419", "fr", "fr-CA", "de", "it",
+                                                   "nl", "pt-BR", "ru", "ko", "zh-CN", "zh-TW"};
+const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English", "Spanish (Spain)",
+                                                   "Spanish (Latin America)", "French (France)", "French (Canada)",
+                                                   "German", "Italian", "Dutch", "Portuguese (Brazil)", "Russian",
+                                                   "Korean", "Chinese (Simplified)", "Chinese (Traditional)"};
 
 // LANG_AUTO: the host's own language (LANG=es_ES.UTF-8 -> es), en-US when it is none of the game's. Linux only:
 // macOS / Windows apps get no locale variables from the system, so Auto is English there (pick one in settings).
