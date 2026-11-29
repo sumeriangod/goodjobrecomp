@@ -19,7 +19,8 @@ extern "C" void nextendo_ios_sign_in(void);  // runtime/ui/nextendo_ios.mm
 #define NX_SHEET 1
 #endif
 
-extern "C" bool online_rows_available(void) { return true; }
+// (false: these rows are Super Mario Maker 2's - Course World, Nextendo - and MPS plays offline only)
+extern "C" bool online_rows_available(void) { return false; }
 
 // The game asked to go online and the runtime is offline (runtime/services/nifm.c): say why and what to do, at most
 // every 20 s

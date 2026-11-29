@@ -137,8 +137,9 @@ static ImGuiKey key_from_scancode(SDL_Scancode sc) {
 // game's menus, so both confirm with the same button (bind_menu_ab_swapped).
 extern "C" bool menu_ab_swapped(void) {  // (runtime/hle/input.c too: the Controller order page's confirm and back)
     const int16_t *t = bind_pad_table(bind_first_pad_player());
+    // (false, not g_settings.menu_ab_swap: its row is gone in MPS, so an old ini's "on" couldn't be turned off)
     return bind_menu_ab_swapped(t[BIND_A] == SDL_GAMEPAD_BUTTON_SOUTH && t[BIND_B] == SDL_GAMEPAD_BUTTON_EAST,
-                                g_settings.menu_ab_swap, g_settings.pads_from_p2);
+                                false, g_settings.pads_from_p2);
 }
 static ImGuiKey key_from_pad(Uint8 b) {
     bool sw = menu_ab_swapped();
@@ -829,33 +830,15 @@ static void tab_display(void) {
                "where it was half a frame earlier - no artifacts from guessing, but more work for the GPU. Does "
                "nothing on a 60 Hz display.");
 
-    opt_section("Game");
-    if (opt_toggle("Skip intro", &g_settings.skip_intro, false,
-                   "Skips the opening logos and goes straight to the title screen when the game starts.")) {
-        settings_save();
-    }
+    // (no "Skip intro" row: MPS has no hook that reads it; no "Shaders" section: MPS's shaders sit in .bea archives the
+    // compile-ahead doesn't read since v0.1.3, so "Prepared" promised no hitches it couldn't keep)
 #ifdef GAME_LA_SETTINGS  // (Link's Awakening's, from the runtime this one shares: nothing in other games)
+    opt_section("Game");
     opt_toggle("Remove blur", &g_settings.blur_removal, false,
                "Turns off the tilt-shift blur at the top and bottom of the screen.");
     opt_toggle("Hide Hero Mode icon", &g_settings.hide_hero_icon, false,
                "Hides the Hero Mode emblem in the corner of the screen while playing a Hero Mode file.");
 #endif
-    {   // the shader compile-ahead (GitHub #37): how far it is, and the switch to let it run at full speed
-        opt_section("Shaders");
-        AheadStatus a = shader_ahead_status();
-        char v[64];
-        if (a.state == 2) snprintf(v, sizeof v, "Prepared");
-        else if (a.state == 1) snprintf(v, sizeof v, "Preparing: %d so far", a.items);
-        else snprintf(v, sizeof v, "Starts with the game");
-        opt_action("Shader preparation", v,
-                   "The game's shaders are prepared in the background while you play, so effects don't hitch the first "
-                   "time they appear. It takes a few minutes the first time, and again after an update; until it's "
-                   "done, the first time something appears it may hitch briefly. Once prepared, they're kept.");
-        opt_toggle("Prepare at full speed", &g_settings.ahead_fast, false,
-                   "Prepares the shaders with every CPU core and without pausing for the game. It finishes much sooner "
-                   "but can make the game stutter meanwhile: turn it on, wait at the title screen until Shader "
-                   "preparation says Prepared, then turn it off if you like. From the next start.");
-    }
     opt_end();
 }
 
@@ -867,8 +850,7 @@ static void tab_audio(void) {
                    "The game's volume. 100% is the game's own level; above it, louder."))
         g_settings.volume = pct / 100.0f;
     opt_toggle("Reverb", &g_settings.reverb, true, "The game's reverb effect.");
-    opt_toggle("Movie audio", &g_settings.movie_audio, true,
-               "Sound in the game's movies. Applies the next time a movie starts.");
+    // (no "Movie audio" row: MPS has no movies, game.mk GAME_MOVIES = 0)
     opt_toggle("Mute in background", &g_settings.mute_in_background, false,
                "Silences the game while its window is not in front (another app has focus, or it is minimized) or "
                "the app is in the background. The game keeps running; the sound fades back when you return.");
@@ -1053,13 +1035,7 @@ static void tab_about(void) {
         settings_save();
         input_pads_reassign();
     }
-    if (opt_toggle("A and B swapped in menus", &g_settings.menu_ab_swap, false,
-                   "In the game's menus and this one, a controller's A and B trade places from where they are bound: "
-                   "with the default bindings the bottom button confirms and the right one goes back (the Xbox "
-                   "habit). While playing a course they stay as set below. The Course Maker counts as a menu while "
-                   "editing.")) {
-        settings_save();
-    }
+    // (no "A and B swapped in menus" row: MPS has no game_in_play hook, so the swap never reached the game)
     controls_bindings_draw(ImGui::GetFontSize() / 34);
     opt_section("Sticks");
     if (opt_int("Left stick dead zone", &g_settings.stick_deadzone_l, 0, 30, 1, 0, "%d%%",
@@ -1198,11 +1174,11 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     const GameModToggle *mods;
     const GameModTrigger *triggers;
     const GameModRow *mrows;
-    bool have_mods = game_mod_toggles(&mods) > 0 || game_mod_rows(&mrows) > 0 ||
-                     game_mod_triggers(&triggers) > 0 || launcher_has_settings() || online_rows_available();
-    for (int i : order)  // (Quit: in game only; Mods: when the game has some)
+    // (Mods: only with the game's own mods - MPS has none, and players' mods were never tried with it)
+    bool have_mods = game_mod_toggles(&mods) > 0 || game_mod_rows(&mrows) > 0 || game_mod_triggers(&triggers) > 0;
+    for (int i : order)  // (Quit: in game only; Mods: when the game has some; Online: "App" when it's offline-only)
         if ((i != 9 || !prelaunch) && (i != 2 || have_mods) && (i != 3 || online_rows_available() || launcher_has_settings()))
-            tabs[ntabs++] = {names[i], i, true};
+            tabs[ntabs++] = {i == 3 && !online_rows_available() ? "App" : names[i], i, true};
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;
     if (!tabs[cur].on) cur = 0;

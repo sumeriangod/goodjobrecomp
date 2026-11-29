@@ -104,7 +104,9 @@ Standard font.
 |---|---|
 | Title, menus, boards (offline) | Working |
 | Button icons for your controller (Xbox / PlayStation / Nintendo / keyboard) | Working: automatic, or set in the menu |
-| Players 2-4 | Each further controller is the next player; not tested with this game yet |
+| Players 2-4 | Each further controller is the next player. Tested: keyboard as player 1 and a controller as player 2 (Controls: "Controllers start at player 2"); 3-4 not tested yet |
+| Frame generation (120 fps) | Working on high-refresh displays (tested at 144 Hz); does nothing at 60 Hz |
+| Ultrawide | Not supported: the game keeps its 16:9 picture, with bars |
 | Online play | Not supported (the game also asks for an update it doesn't have) |
 | Local wireless | Not supported |
 | Shaders that store to images (SUST) | Two are skipped; no visible difference found so far |

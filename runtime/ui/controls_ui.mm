@@ -105,7 +105,7 @@ extern "C" void controls_bindings_draw(float scale) {
     char line[200];
     if (connected) snprintf(line, sizeof line, "Controller: %s  (%s button names)", pad_name ? pad_name : "connected",
                             fam_name[fam % 3]);
-    else snprintf(line, sizeof line, "No controller connected  (%s button names shown)", fam_name[fam % 3]);
+    else snprintf(line, sizeof line, "No controller for player %d  (%s button names shown)", player, fam_name[fam % 3]);
     ImGui::TextUnformatted(line);
     if (player > 1) ImGui::Text("Bindings: %s", bind_pad_custom(player) ? "Custom" : "Same as player 1");
     ImGui::PushTextWrapPos(0);
@@ -193,8 +193,7 @@ extern "C" void controls_bindings_draw(float scale) {
     }
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("Bindings apply to the game only. Menus keep the fixed layout (right face button / Enter "
-                        "select, bottom face button / Esc back; A and B swapped in these bindings or by \"A and B "
-                        "swapped in menus\" trade the two), and the in-game menu always opens with F1 or Esc, or "
+                        "select, bottom face button / Esc back; A and B swapped in these bindings trade the two), and the in-game menu always opens with F1 or Esc, or "
                         "the controller's Back + Start held together, or its Home / Guide button - so this page can't be "
                         "locked out.");
     ImGui::PopTextWrapPos();
