@@ -84,7 +84,9 @@ void vk_wait_seq(uint64_t seq) {
     VkSemaphoreWaitInfo wi = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &g_vk.timeline,
                               .pValues = &seq};
     uint64_t t0 = SDL_GetTicksNS();
+    g_wait_what = "the GPU";
     VkResult r = vkWaitSemaphores(g_vk.dev, &wi, 10ull * 1000000000ull);
+    g_wait_what = NULL;
     stat_wait_ns += SDL_GetTicksNS() - t0;
     cum_wait += SDL_GetTicksNS() - t0;
     wait_account(SDL_GetTicksNS() - t0);
@@ -153,6 +155,32 @@ extern __thread uint64_t g_blocked_ns;  // kernel.c: this thread's time blocked 
 static bool pace_slow;
 static uint64_t stat_pace_over;
 
+// No new frame for 5 s: what the game is waiting for, at 5, 10, 20, 40... s while it lasts. A Radeon player's black
+// screen left logs that just stopped at the plaza's first 3D scene (2026-11-29): a driver still compiling, a GPU that
+// never finished, or neither - this tells which.
+void build_stuck_note(char *out, size_t n);
+extern uint64_t vk_frame_counter(void);
+static void *stall_main(void *arg) {
+    (void)arg;
+    uint64_t seen = 0, since = SDL_GetTicksNS(), next_s = 5;
+    for (;;) {
+        SDL_Delay(1000);
+        uint64_t f = vk_frame_counter(), now = SDL_GetTicksNS();
+        if (f != seen) { seen = f, since = now, next_s = 5; continue; }
+        uint64_t s = (now - since) / 1000000000ull;
+        if (s < next_s) continue;
+        next_s *= 2;
+        char note[512];
+        build_stuck_note(note, sizeof note);
+        const char *w = g_wait_what;
+        LOG("[stall] no new frame for %llu s (frame %llu): the GPU has finished %llu of %llu submissions, %d shader builds "
+            "in flight, a thread waits for %s%s%s\n", (unsigned long long)s, (unsigned long long)f,
+            (unsigned long long)vk_completed_seq(), (unsigned long long)submit_seq, build_inflight(), w ? w : "nothing",
+            note[0] ? "; " : "", note);
+    }
+    return NULL;
+}
+
 void vk_pace_frame(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("LARECOMP_PACE"); on = e ? atoi(e) != 0 : GAME_PACE; }
@@ -163,6 +191,10 @@ void vk_pace_frame(void) {
     uint64_t now = plat_now_ns(), w = g_blocked_ns;
     uint64_t p = now - last, wt = w - last_wait;
     bool first = !last;
+    if (first) {
+        pthread_t th;
+        if (!pthread_create(&th, NULL, stall_main, NULL)) pthread_detach(th);
+    }
 #ifdef _WIN32
     if (first) plat_sample_this_thread();  // (LARECOMP_SAMPLE: the presenting game thread)
 #endif

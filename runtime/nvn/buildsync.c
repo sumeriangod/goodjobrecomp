@@ -1,5 +1,4 @@
 // Shader prefetch's shared parts (buildsync.h).
-#include <errno.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -67,27 +66,33 @@ static void count_wait(double ms, const void *what_addr, const char *what) {  //
     }
 }
 
-// A long wait says so every 5 s while it lasts, with the driver calls still running (build_stuck_note, the backend's):
-// a driver that never returned from a pipeline left a black screen and a log that just stopped (an AMD RX 9070 XT
-// player, 2026-11-29)
+// A long wait says so at 5 s and every 5 s after while it lasts, with the driver calls still running (build_stuck_note,
+// the backend's): a driver that never returned from a pipeline left a black screen and a log that just stopped (an AMD
+// RX 9070 XT player, 2026-11-29). Counted from the wait's start: a 5 s timer restarted by every other build finishing
+// never fired while the plaza's 82 programs compiled (that player's next log)
 __attribute__((weak)) void build_stuck_note(char *out, size_t n) { if (n) out[0] = 0; }
-static void wait_done(double t0, const char *what) {  // (under lock) one wait for a completion
+const char *volatile g_wait_what;
+static void wait_done(double t0, double *next_s, const char *what) {  // (under lock) one wait for a completion
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += 5;
-    if (pthread_cond_timedwait(&done, &lock, &ts) == ETIMEDOUT) {
-        char note[512];
-        build_stuck_note(note, sizeof note);
-        LOG("[shader] still waiting for %s after %.0f s%s%s\n", what, (now_ms() - t0) / 1000, note[0] ? ": " : "", note);
-    }
+    ts.tv_sec += 1;
+    pthread_cond_timedwait(&done, &lock, &ts);
+    double s = (now_ms() - t0) / 1000;
+    if (s < *next_s) return;
+    *next_s = s + 5;
+    char note[512];
+    build_stuck_note(note, sizeof note);
+    LOG("[shader] still waiting for %s after %.0f s%s%s\n", what, s, note[0] ? ": " : "", note);
 }
 
 int build_wait(_Atomic int *state, const char *what) {
     int s = atomic_load(state);
     if (s != BUILD_PENDING) return s;
-    double t0 = now_ms();
+    double t0 = now_ms(), next_s = 5;
     pthread_mutex_lock(&lock);
-    while ((s = atomic_load(state)) == BUILD_PENDING) wait_done(t0, what);
+    g_wait_what = what;
+    while ((s = atomic_load(state)) == BUILD_PENDING) wait_done(t0, &next_s, what);
+    g_wait_what = NULL;
     count_wait(now_ms() - t0, state, what);
     pthread_mutex_unlock(&lock);
     return s;
@@ -217,8 +222,9 @@ void jobq_submit(JobQueue *q, BuildJob *j, void (*fn)(void *), void *arg) {
 }
 void job_run_or_wait(JobQueue *q, BuildJob *j) {
     if (atomic_load(&j->state) == JOB_DONE) return;
-    double t0 = now_ms();
+    double t0 = now_ms(), next_s = 5;
     int want = JOB_QUEUED;
+    g_wait_what = "a shader build";
     if (atomic_compare_exchange_strong(&j->state, &want, JOB_RUNNING)) {
         pthread_mutex_lock(&q->lock);
         unlink_job(q, j);
@@ -227,8 +233,9 @@ void job_run_or_wait(JobQueue *q, BuildJob *j) {
         pthread_mutex_lock(&lock);
     } else {
         pthread_mutex_lock(&lock);
-        while (atomic_load(&j->state) != JOB_DONE) wait_done(t0, "a shader build");
+        while (atomic_load(&j->state) != JOB_DONE) wait_done(t0, &next_s, "a shader build");
     }
+    g_wait_what = NULL;
     count_wait(now_ms() - t0, j, "job");
     pthread_mutex_unlock(&lock);
 }
