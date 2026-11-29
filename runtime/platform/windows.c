@@ -477,3 +477,79 @@ uint64_t plat_memory_used(uint64_t *left) {
     PROCESS_MEMORY_COUNTERS pmc;
     return K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc) ? (uint64_t)pmc.WorkingSetSize : 0;
 }
+
+// LARECOMP_SAMPLE=<after s>:<for s> (dev): the calling thread, sampled every ~1 ms from another thread, one line per
+// sample in build/samples.txt: "time_ns module+offset exe+offset..." - where it is, then its callers in this exe (up to
+// 6): who waits, when it's in a system DLL or winpthreads. Symbols: the exe's PDB (link/).
+typedef struct { HANDLE th; double after, len; } SampleArg;
+static const char *sample_module(uint64_t a, uint64_t *base) {
+    static char name[MAX_PATH];
+    HMODULE m = NULL;
+    strcpy(name, "?");
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCSTR)(uintptr_t)a, &m)) {
+        GetModuleFileNameA(m, name, sizeof name);
+        char *s = strrchr(name, '\\');
+        if (s) memmove(name, s + 1, strlen(s));
+    }
+    *base = (uint64_t)(uintptr_t)m;
+    return name;
+}
+static DWORD WINAPI sample_thread(LPVOID p) {
+    SampleArg a = *(SampleArg *)p;
+    free(p);
+    enum { N = 1 << 17 };
+    enum { D = 6 };  // exe frames kept per sample (the first are often winpthreads' own, statically linked)
+    static uint64_t ts[N], rip[N], own[N][D];
+    MODULEINFO mi = {0};
+    GetModuleInformation(GetCurrentProcess(), GetModuleHandleA(NULL), &mi, sizeof mi);
+    uint64_t lo = (uint64_t)(uintptr_t)mi.lpBaseOfDll, hi = lo + mi.SizeOfImage, n = 0;
+    Sleep((DWORD)(a.after * 1000));
+    uint64_t end = plat_now_ns() + (uint64_t)(a.len * 1e9);
+    while (plat_now_ns() < end && n < N) {
+        if (SuspendThread(a.th) != (DWORD)-1) {
+            CONTEXT c = {.ContextFlags = CONTEXT_FULL};
+            if (GetThreadContext(a.th, &c)) {  // (unwound while still suspended: its stack can't change under us)
+                ts[n] = plat_now_ns(), rip[n] = c.Rip;
+                memset(own[n], 0, sizeof own[n]);
+                for (int d = 0, k = 0; d < 48 && k < D && c.Rip; d++) {
+                    DWORD64 ib;
+                    PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &ib, NULL);
+                    if (!f) { c.Rip = *(DWORD64 *)(uintptr_t)c.Rsp; c.Rsp += 8; }  // (a leaf)
+                    else {
+                        PVOID hd;
+                        DWORD64 ef;
+                        RtlVirtualUnwind(UNW_FLAG_NHANDLER, ib, c.Rip, f, &c, &hd, &ef, NULL);
+                    }
+                    if (c.Rip >= lo && c.Rip < hi) own[n][k++] = c.Rip;  // (callers: return addresses in the exe)
+                }
+                n++;
+            }
+            ResumeThread(a.th);
+        }
+        Sleep(1);
+    }
+    FILE *f = fopen("build/samples.txt", "w");
+    if (!f) return 0;
+    for (uint64_t i = 0; i < n; i++) {
+        uint64_t b;
+        const char *m = sample_module(rip[i], &b);
+        fprintf(f, "%llu %s+%llx", (unsigned long long)ts[i], m, (unsigned long long)(rip[i] - b));
+        for (int k = 0; k < D && own[i][k]; k++) fprintf(f, " mpsrecomp.exe+%llx", (unsigned long long)(own[i][k] - lo));
+        fputc('\n', f);
+    }
+    fclose(f);
+    fprintf(stderr, "[sample] %llu samples -> build/samples.txt\n", (unsigned long long)n);
+    return 0;
+}
+void plat_sample_this_thread(void) {
+    const char *e = getenv("LARECOMP_SAMPLE");
+    static bool started;
+    if (!e || started) return;
+    started = true;
+    SampleArg *a = calloc(1, sizeof *a);
+    a->len = 5;
+    sscanf(e, "%lf:%lf", &a->after, &a->len);
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &a->th, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    CloseHandle(CreateThread(NULL, 0, sample_thread, a, 0, NULL));
+}

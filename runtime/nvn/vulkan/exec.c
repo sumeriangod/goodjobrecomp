@@ -163,13 +163,16 @@ void vk_pace_frame(void) {
     uint64_t now = plat_now_ns(), w = g_blocked_ns;
     uint64_t p = now - last, wt = w - last_wait;
     bool first = !last;
+#ifdef _WIN32
+    if (first) plat_sample_this_thread();  // (LARECOMP_SAMPLE: the presenting game thread)
+#endif
     last = now, last_wait = w;
     if (first || p > 100000000ull) return;  // (loading, a hitch: not a pace)
     double busy = (p > wt ? p - wt : 0) / 1e6;
     avg = avg ? avg + (busy - avg) * 0.05 : busy;
     static int log = -1;  // LARECOMP_LOG_PACE=1: each frame's period, vsync wait and busy time
     if (log < 0) log = getenv("LARECOMP_LOG_PACE") != NULL;
-    if (log) LOG("[pace] period %.2f blocked %.2f busy %.2f ms\n", p / 1e6, wt / 1e6, busy);
+    if (log) LOG("[pace] period %.2f blocked %.2f busy %.2f ms at %llu\n", p / 1e6, wt / 1e6, busy, (unsigned long long)now);
     int o = busy > 16.2;
     stat_pace_over += o;
     nover += o - over[idx];
@@ -1616,6 +1619,28 @@ static void save_glsl(const char *src, uint64_t addr, const char *suffix) {
     if (f) { fputs(src, f); fclose(f); }
 }
 
+// Pipeline creations in the driver right now, for buildsync.c's still-waiting log (build_stuck_note)
+static struct { _Atomic uint64_t t0; uint64_t vs, fs; } g_drv[16];
+static int drv_begin(uint64_t vs, uint64_t fs) {
+    for (int i = 0; i < 16; i++) {
+        uint64_t z = 0;
+        if (atomic_compare_exchange_strong(&g_drv[i].t0, &z, SDL_GetTicksNS())) { g_drv[i].vs = vs, g_drv[i].fs = fs; return i; }
+    }
+    return -1;
+}
+static void drv_end(int i) { if (i >= 0) atomic_store(&g_drv[i].t0, 0); }
+void build_stuck_note(char *out, size_t n) {
+    size_t k = 0;
+    out[0] = 0;
+    uint64_t now = SDL_GetTicksNS();
+    for (int i = 0; i < 16 && k + 100 < n; i++) {
+        uint64_t t = atomic_load(&g_drv[i].t0);
+        if (t && now > t + 3000000000ull)
+            k += (size_t)snprintf(out + k, n - k, "%sthe graphics driver has been creating a pipeline (vs %llx fs %llx) for %.0f s",
+                                  k ? "; " : "", (unsigned long long)g_drv[i].vs, (unsigned long long)g_drv[i].fs, (now - t) / 1e9);
+    }
+}
+
 // A build step that took half a second or more: which one, for which shader code (a draw may be waiting on it)
 static void slow_step(const char *what, uint64_t code, uint64_t t0) {
     double ms = (double)(SDL_GetTicksNS() - t0) / 1e6;
@@ -2059,7 +2084,9 @@ static void build_pipeline(void *arg) {
                                        .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
                                        .pColorBlendState = &cb, .pDynamicState = &dy, .layout = k->prog->layout};
     uint64_t t0 = SDL_GetTicksNS();
+    int dc = drv_begin(k->prog->code[0], k->prog->code[1]);
     VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &pp->pipe);
+    drv_end(dc);
     slow_step("pipeline creation (fs)", k->prog->code[1], t0);
     if (r != VK_SUCCESS) {
         static int n;
@@ -3044,7 +3071,14 @@ static void bindless_sync(void) {
         TexBackend *b = t ? vk_tex(t, false) : NULL;
         float sx = 1, sy = 1;  // (its allocation scale, as texture_info's rscale row)
         if (e->tex) renderer_texture_scale(e->tex, &sx, &sy);
-        if (bl_scale[2 * i] != sx || bl_scale[2 * i + 1] != sy) { bl_scale[2 * i] = sx; bl_scale[2 * i + 1] = sy; scale_dirty = true; }
+        // (compared with a copy in plain memory: bl_scale is GPU memory mapped for writing, and reading it back - twice
+        // per pool entry, every frame - was a third of the frame's CPU time: the 57-60 fps wobble)
+        static float seen[2 * BINDLESS_TEX_MAX];
+        if (seen[2 * i] != sx || seen[2 * i + 1] != sy) {
+            seen[2 * i] = bl_scale[2 * i] = sx;
+            seen[2 * i + 1] = bl_scale[2 * i + 1] = sy;
+            scale_dirty = true;
+        }
         for (int k = 0; k < BL_KINDS; k++) {
             // a view of each kind the image can be (vk_view's conversions): 2D for all but 3D images; cube for cubes and
             // square 2D arrays of 6 layers or more; 2D array for arrays and cubes
@@ -3172,7 +3206,9 @@ static void build_compute(void *arg) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main",
                                                 .pSpecializationInfo = &spec},
                                       .layout = cp->p.layout};
+    int dc = drv_begin(cp->p.code[0], 0);
     VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
+    drv_end(dc);
     atomic_fetch_add(&stat_compiles, 1);
     prog_state(&cp->p, r == VK_SUCCESS ? BUILD_READY : BUILD_FAILED);
     if (r != VK_SUCCESS) LOG("[compute] pipeline failed: %d\n", r);

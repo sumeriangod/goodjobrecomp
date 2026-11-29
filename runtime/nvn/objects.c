@@ -772,9 +772,9 @@ static void display_pace(int interval) {
     const uint64_t vsync = 1000000000ull / 60;
     uint64_t now = plat_now_ns();
     if (next > now && next - now < 4 * vsync) {
-        uint64_t d = next - now;
-        struct timespec ts = {(time_t)(d / 1000000000ull), (long)(d % 1000000000ull)};
-        nanosleep(&ts, NULL);
+        // (precise: nanosleep is Sleep() on Windows and now and then woke a whole timer tick late, up to 15.6 ms -
+        // MPS, paced only by this, showed it as a 27 ms frame then a 7 ms one every 10-15 frames)
+        plat_sleep_until_ns(next);
         now = next;
     } else if (next + 2 * vsync < now) {
         next = now;  // (a hitch or the first frame: start over from now)
