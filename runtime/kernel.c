@@ -54,11 +54,17 @@ uint32_t kernel_new_handle(KObject *o) {
     return h;
 }
 
+static void thread_free(KThread *t) {
+    pthread_cond_destroy(&t->cond);
+    free(t);
+}
+
 static void handle_close(uint32_t h) {
     KObject *o = handle_get(h);
     if (!o || h == PSEUDO_THREAD) return;
     handles[h - 0x100] = NULL;
     o->refs--;
+    if (o->type == KOBJ_THREAD && !o->refs && ((KThread *)o)->joined) thread_free((KThread *)o);  // (threads_reap)
 }
 
 // Threads blocked in WaitSynchronization; object signals wake only these (caller holds g_klock).
@@ -194,6 +200,7 @@ static Region regions[1024];
 static int nregions;
 static uint64_t heap_size;
 static uint64_t tls_next = TLS_BASE;
+static uint64_t tls_free;  // TLS slots of reaped threads, chained through their first word (g_klock)
 uint64_t kernel_heap_size(void) { return heap_size; }  // bytes from HEAP_BASE set by SetHeapSize
 // Writable guest data regions (heap, mapped/physical memory, module .data): for debug/runtime memory scans.
 int kernel_data_regions(uint64_t *addr, uint64_t *size, int max) {
@@ -260,7 +267,7 @@ static uint64_t next_thread_id = 0x50;
 // none of those hold a host lock across a call into the guest, so nothing stays locked. svcExitThread ends a
 // thread the same way.
 volatile int g_rt_unwind;
-// (g_threads, above: every thread of this boot, g_klock)
+// (g_threads, above: every thread of this boot not yet reaped, g_klock)
 
 void rt_unwind_point(void) {
     if (__builtin_expect(g_rt_unwind, 0) && t_cur) longjmp(t_cur->unwind, 1);
@@ -295,11 +302,11 @@ static KThread *thread_new(uint64_t entry, uint64_t arg, uint64_t stack_top, int
     t->cpu.x[0] = arg;
     t->cpu.sp = stack_top & ~15ull;
     t->cpu.excl_addr = ~0ull;
-    t->tlr = tls_next;
-    tls_next += 0x200;
-    t->cpu.tpidrro = t->tlr;
     t->cpu.thread = t;
     pthread_mutex_lock(&g_klock);
+    if (tls_free) t->tlr = tls_free, tls_free = *(uint64_t *)(uintptr_t)tls_free, memset((void *)(uintptr_t)t->tlr, 0, 0x200);
+    else t->tlr = tls_next, tls_next += 0x200;  // (TLS_SIZE holds 2048: more at once would run past it)
+    t->cpu.tpidrro = t->tlr;
     t->anext = g_threads;
     g_threads = t;
     pthread_mutex_unlock(&g_klock);
@@ -311,21 +318,37 @@ static KThread *thread_new(uint64_t entry, uint64_t arg, uint64_t stack_top, int
 // fresh address space. The game starts about 8 threads per course; on iOS, whose address space is far smaller than
 // macOS's, the threads of a session's 11th course could no longer be created and the course never came (a black
 // screen with the map's music, 2026-11-01).
+// They also leave g_threads, which every kernel call walks (core_best_waiter), and give their TLS slot back. MPS's
+// fishing minigame starts 4 threads a frame: with 4000 ended ones still listed it fell to 8 fps (a player's log).
+// The KThread itself goes once its handle is closed too (handle_close).
 static void threads_reap(void) {
     KThread *done[64];
     int n = 0;
     pthread_mutex_lock(&g_klock);
-    for (KThread *t = g_threads; t && n < 64; t = t->anext)
-        if (t->started && t->finished && !t->joined) t->joined = true, done[n++] = t;
+    for (KThread **p = &g_threads; *p && n < 64;)
+        if ((*p)->started && (*p)->finished) done[n++] = *p, *p = (*p)->anext;
+        else p = &(*p)->anext;
     pthread_mutex_unlock(&g_klock);
     for (int i = 0; i < n; i++) pthread_join(done[i]->host, NULL);  // (past `finished`: only its return is left)
+    pthread_mutex_lock(&g_klock);
+    for (int i = 0; i < n; i++) {
+        KThread *t = done[i];
+        t->joined = true;
+        *(uint64_t *)(uintptr_t)t->tlr = tls_free, tls_free = t->tlr;
+        if (!t->obj.refs) thread_free(t);
+    }
+    pthread_mutex_unlock(&g_klock);
 }
 
 static void thread_start(KThread *t) {
     threads_reap();
     pthread_attr_t attr;
     pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, 256ull << 20);  // guest recursion runs on the host stack
+    // Guest recursion runs on the host stack: 256 MB. On Windows that is the exe's stack reserve (Makefile --stack):
+    // winpthreads would commit a size given here, and committing 256 MB made each thread cost ~0.5 ms to start
+#ifndef _WIN32
+    pthread_attr_setstacksize(&attr, 256ull << 20);
+#endif
     t->started = true;
     int err = pthread_create(&t->host, &attr, thread_main, t);
     if (err) {
@@ -1020,8 +1043,7 @@ void kernel_reset(void) {
     pthread_mutex_lock(&g_klock);
     for (KThread *t = g_threads, *next; t; t = next) {
         next = t->anext;
-        pthread_cond_destroy(&t->cond);
-        free(t);
+        thread_free(t);
     }
     g_threads = NULL;
     g_waitlist = NULL;
@@ -1030,6 +1052,7 @@ void kernel_reset(void) {
     nregions = 0;
     heap_size = 0;
     tls_next = TLS_BASE;
+    tls_free = 0;
     next_thread_id = 0x50;
     g_rt_unwind = 0;
     pthread_mutex_unlock(&g_klock);
