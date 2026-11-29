@@ -13,8 +13,9 @@ On top of the original game it adds:
 
 > **Offline only.** Only the offline game works: online play and local wireless don't (see [Status](#status)).
 
-> **Very heavily AI-assisted.** Most of this project's code, tools and documentation were written with AI coding
-> assistants, under a human's direction and tested by hand on the real game.
+> **Made with AI.** Almost all of the code, documentation and tests in this repo were written by AI agents (Claude),
+> directed and play-tested by a person. None of it is offered to the upstream projects it builds on, which don't take
+> AI-written code.
 
 > **You need your own copy of the game.** This repository and its downloads contain no code, assets, text, keys or
 > recompiled output from Mario Party Superstars. You point the program at your own extracted game files, and
