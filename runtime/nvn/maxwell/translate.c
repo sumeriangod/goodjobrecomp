@@ -113,12 +113,16 @@ _Thread_local uint32_t maxwell_const_size;
 // `LDC Ra, c[1][Rj + base]` -> `BRX Ra + imm`, the N + 1 entries of a jump table in the compiler constants
 // (maxwell_const), each an offset from the instruction after the BRX. They become labels; false when the code
 // has another shape or the table can't be read: the caller then makes every instruction a possible target, a state
-// machine with a case per instruction that drivers take 10-20 s to compile (Mario Party Superstars' materials).
+// machine with a case per instruction that drivers take 10-20 s to compile (Mario Party Superstars' materials), and
+// AMD's never finished (an RX 9070 XT's black screen: a vertex shader whose LDC sits 56 words before its BRX, past
+// the 24 once looked at). Trusted only if no label lies after the IMNMX up to the BRX: a path entering there could
+// bring another value (the caller asks again once every label is known).
 static bool brx_targets(const uint64_t *code, size_t i, size_t end, uint8_t *label) {
     if (!maxwell_const) return false;
     uint64_t brx = code[i], ldc = 0, mn = 0;
     int want = (int)bits(brx, 8, 8), step = 0;  // the writes looked for: 0 the LDC, 1 its index's SHL, 2 the IMNMX
-    for (size_t j = i, n = 0; j > 0 && n < 24 && step < 3; n++) {
+    for (size_t j = i, n = 0; j > 0 && n < 160 && step < 3; n++) {
+        if (label[j]) return false;
         uint64_t w = code[--j];
         if (j % 4 == 0 || (w >> 57) == (0xe2 >> 1) || (w & 0xfff8000000000000ull) == 0xf0f8000000000000ull)
             continue;  // (scheduling words; flow control: SSY, BRA, SYNC... write no register)
@@ -2492,7 +2496,9 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     // collect branch targets (labels)
     uint8_t *label = calloc(end + 4, 1);
     label[1] = 1;
-    bool any_branch = false;
+    bool any_branch = false, brx_any = false;
+    size_t brx[16];
+    int nbrx = 0;
     for (size_t i = 0; i < end; i++) {
         if (i % 4 == 0) continue;
         uint64_t w = ((const uint64_t *)code)[i];
@@ -2509,15 +2515,20 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         }
         if (is_cal && norm_target((int64_t)pc + 8) / 8 < end) label[norm_target((int64_t)pc + 8) / 8] = 1;  // RET lands here
         if ((w & 0xfff0000000000000ull) == 0xe320000000000000ull) any_branch = true;  // RET
-        if ((w & 0xfff0000000000000ull) == 0xe250000000000000ull) {  // BRX: its jump table's targets, or any instruction
+        if ((w & 0xfff0000000000000ull) == 0xe250000000000000ull) {  // BRX: below
             any_branch = true;
-            if (!brx_targets((const uint64_t *)code, i, end, label)) memset(label, 1, end);
+            if (nbrx < 16) brx[nbrx++] = i; else brx_any = true;
         }
         if ((w & 0xfff8000000000000ull) == 0xf0f8000000000000ull || (w & 0xfff0000000000000ull) == 0xe340000000000000ull ||
             (w & 0xfff0000000000000ull) == 0xe350000000000000ull)
             any_branch = true;
         (void)is_branch_target_op;
     }
+    // BRX: its jump table's targets, or any instruction. Twice: the second time with every table's targets known.
+    for (int pass = 0; pass < 2 && !brx_any; pass++)
+        for (int k = 0; k < nbrx && !brx_any; k++)
+            if (!brx_targets((const uint64_t *)code, brx[k], end, label)) brx_any = true;
+    if (brx_any) memset(label, 1, end);
     // translate
     bool dbg = maxwell_dbg_code && blob == maxwell_dbg_code && stage == STAGE_FRAGMENT;
     static int annotate = -1;
