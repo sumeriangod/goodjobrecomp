@@ -16,6 +16,31 @@ enum { R_ABS64 = 257, R_GLOB_DAT = 1025, R_JUMP_SLOT = 1026, R_RELATIVE = 1027 }
 typedef struct { uint32_t name; uint8_t info, other; uint16_t shndx; uint64_t value, size; } Elf64Sym;
 typedef struct { uint64_t off, info; int64_t addend; } Elf64Rela;
 
+static Elf64Sym *sym(Module *m, uint64_t i) { return (Elf64Sym *)m->symtab + i; }
+static const char *symname(Module *m, Elf64Sym *s) { return (const char *)(m->strtab + s->name); }
+
+static uint32_t elf_hash(const char *name) {  // (the one DT_HASH tables are built with)
+    uint32_t h = 0, g;
+    for (const uint8_t *p = (const uint8_t *)name; *p; p++) {
+        h = (h << 4) + *p;
+        if ((g = h & 0xF0000000)) h ^= g >> 24;
+        h &= ~g;
+    }
+    return h;
+}
+
+// m's DT_HASH table {nbucket, nchain, bucket[nbucket], chain[nchain]} if each symbol is on the chain of the bucket its
+// name hashes to, once: a lookup through it finds what a scan of the whole table would. 0: not so.
+static uint64_t usable_hash(Module *m, uint64_t addr) {
+    const uint32_t *ht = (const uint32_t *)addr;
+    uint32_t nb = ht[0], n = ht[1], seen = 0;
+    if (!nb) return 0;
+    for (uint32_t b = 0; b < nb; b++)
+        for (uint32_t i = ht[2 + b]; i; i = ht[2 + nb + i])
+            if (i >= n || ++seen >= n || elf_hash(symname(m, sym(m, i))) % nb != b) return 0;
+    return seen == n - 1 ? addr : 0;
+}
+
 static size_t lz4_decompress(const uint8_t *src, size_t srclen, uint8_t *dst, size_t dstlen) {
     const uint8_t *s = src, *se = src + srclen;
     uint8_t *d = dst, *de = dst + dstlen;
@@ -53,13 +78,13 @@ static uint8_t *read_file(const char *path, size_t *len) {
 
 // The module's MOD0 (its offset at base + 4) and dynamic section: its symbols, init and fini.
 static void parse_dynamic(Module *m) {
-    uint64_t base = m->base, mod = base + *(uint32_t *)(base + 4);
+    uint64_t base = m->base, mod = base + *(uint32_t *)(base + 4), hash = 0;
     m->dynamic = mod + *(int32_t *)(mod + 4);
     for (uint64_t *d = (uint64_t *)m->dynamic; d[0] != DT_NULL; d += 2) {
         switch (d[0]) {
         case DT_SYMTAB: m->symtab = base + d[1]; break;
         case DT_STRTAB: m->strtab = base + d[1]; break;
-        case DT_HASH: m->nsyms = *(uint32_t *)(base + d[1] + 4); break;
+        case DT_HASH: m->nsyms = *(uint32_t *)(base + d[1] + 4), hash = base + d[1]; break;
         case 12: m->init = base + d[1]; break;  // DT_INIT
         case 13: m->fini = base + d[1]; break;  // DT_FINI
         case DT_INIT_ARRAY: m->init_array = base + d[1]; break;
@@ -68,6 +93,7 @@ static void parse_dynamic(Module *m) {
         case DT_FINI_ARRAYSZ: m->fini_array_sz = d[1]; break;
         }
     }
+    m->hash = hash ? usable_hash(m, hash) : 0;
 }
 
 static void load_nso(Module *m, const char *path, uint64_t base) {
@@ -101,16 +127,32 @@ static void load_nso(Module *m, const char *path, uint64_t base) {
     LOG("loaded %-5s at %llx size %llx syms %llu\n", m->name, base, size, m->nsyms);
 }
 
-static Elf64Sym *sym(Module *m, uint64_t i) { return (Elf64Sym *)m->symtab + i; }
-static const char *symname(Module *m, Elf64Sym *s) { return (const char *)(m->strtab + s->name); }
+static bool defines(Module *m, uint64_t i, const char *name, bool global) {
+    Elf64Sym *s = sym(m, i);
+    return s->shndx && (!global || (s->info >> 4) != 0) && !strcmp(symname(m, s), name);
+}
+
+// The address of m's first symbol (in table order) named `name` and defined there, global or weak if `global`; 0:
+// none. Through its hash table when usable: scanning every module's ~43000 symbols for each of an NRO's relocations
+// froze the game for seconds whenever it loaded one (6-8 s for the board's on an older CPU).
+static uint64_t find_in(Module *m, const char *name, uint32_t hash, bool global) {
+    const uint32_t *ht = (const uint32_t *)m->hash;
+    uint64_t first = 0;
+    if (ht) {
+        for (uint32_t i = ht[2 + hash % ht[0]]; i; i = ht[2 + ht[0] + i])  // (a chain needn't be in table order)
+            if ((!first || i < first) && defines(m, i, name, global)) first = i;
+    } else {
+        for (uint64_t i = 1; i < m->nsyms && !first; i++)
+            if (defines(m, i, name, global)) first = i;
+    }
+    return first ? m->base + sym(m, first)->value : 0;
+}
 
 uint64_t loader_find_symbol(const char *name) {
+    uint32_t h = elf_hash(name);
     for (int mi = 0; mi < g_nmodules; mi++) {
-        Module *m = &g_modules[mi];
-        for (uint64_t i = 1; i < m->nsyms; i++) {
-            Elf64Sym *s = sym(m, i);
-            if (s->shndx && !strcmp(symname(m, s), name)) return m->base + s->value;
-        }
+        uint64_t a = find_in(&g_modules[mi], name, h, false);
+        if (a) return a;
     }
     return 0;
 }
@@ -137,11 +179,10 @@ const char *loader_symbol_at(uint64_t addr, uint64_t *offset) {
 // A global (or weak) definition of a symbol in a module loaded before `before` (load order: main, then the SDK); 0:
 // none.
 static uint64_t find_global_before(const Module *before, const char *name) {
+    uint32_t h = elf_hash(name);
     for (Module *m = g_modules; m < before; m++) {
-        for (uint64_t i = 1; i < m->nsyms; i++) {
-            Elf64Sym *s = sym(m, i);
-            if (s->shndx && (s->info >> 4) != 0 && !strcmp(symname(m, s), name)) return m->base + s->value;
-        }
+        uint64_t a = find_in(m, name, h, true);
+        if (a) return a;
     }
     return 0;
 }
@@ -244,4 +285,4 @@ Module *loader_load_nro(const char *name, uint64_t base, const uint8_t *img) {
     return m;
 }
 
-void loader_hide(Module *m) { m->nsyms = 0; }
+void loader_hide(Module *m) { m->nsyms = 0, m->hash = 0; }

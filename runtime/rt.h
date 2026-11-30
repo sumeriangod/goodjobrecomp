@@ -49,6 +49,7 @@ typedef struct Module {
     uint64_t text_off, text_size, ro_off, ro_size, data_off, data_size;
     uint64_t dynamic, init, fini, init_array, init_array_sz, fini_array, fini_array_sz;
     uint64_t symtab, strtab, nsyms;
+    uint64_t hash;  // its DT_HASH table, if it lists every symbol where its name hashes to (lookups use it); 0: scanned
 } Module;
 
 extern Module g_modules[MAX_LOADED];
