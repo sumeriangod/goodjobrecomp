@@ -710,6 +710,19 @@ void kernel_dump_threads(void) {
     }
 }
 
+// A game frozen with nothing waited for on the renderer's side (the renderer's stall watch, at 20 s): whether a thread
+// holds the kernel lock, and every guest thread's state. A player's board froze buying the first star; ours once at
+// the plaza.
+void kernel_stall_report(void) {
+    bool held = true;
+    for (int i = 0; i < 100 && held; i++) {
+        if (pthread_mutex_trylock(&g_klock) == 0) pthread_mutex_unlock(&g_klock), held = false;
+        else plat_sleep_until_ns(plat_now_ns() + 10000000ull);
+    }
+    if (held) LOG("[threads] the kernel lock is held (1 s)\n");
+    kernel_dump_threads();
+}
+
 static void svc_entry(Cpu *c, uint32_t imm, uint64_t pc) {
     if (prof_svc < 0) prof_svc = ENV("LARECOMP_PROF_SVC") != NULL;
     if (prof_svc && imm < 0x80) {

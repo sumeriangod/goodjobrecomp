@@ -160,13 +160,15 @@ static uint64_t stat_pace_over;
 // never finished, or neither - this tells which.
 void build_stuck_note(char *out, size_t n);
 extern uint64_t vk_frame_counter(void);
+extern void kernel_stall_report(void);
 static void *stall_main(void *arg) {
     (void)arg;
     uint64_t seen = 0, since = SDL_GetTicksNS(), next_s = 5;
+    bool reported = false;
     for (;;) {
         SDL_Delay(1000);
         uint64_t f = vk_frame_counter(), now = SDL_GetTicksNS();
-        if (f != seen) { seen = f, since = now, next_s = 5; continue; }
+        if (f != seen) { seen = f, since = now, next_s = 5, reported = false; continue; }
         uint64_t s = (now - since) / 1000000000ull;
         if (s < next_s) continue;
         next_s *= 2;
@@ -177,6 +179,7 @@ static void *stall_main(void *arg) {
             "in flight, a thread waits for %s%s%s\n", (unsigned long long)s, (unsigned long long)f,
             (unsigned long long)vk_completed_seq(), (unsigned long long)submit_seq, build_inflight(), w ? w : "nothing",
             note[0] ? "; " : "", note);
+        if (s >= 20 && !w && !reported) reported = true, kernel_stall_report();  // (where the game's threads are)
     }
     return NULL;
 }
