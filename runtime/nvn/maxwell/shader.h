@@ -65,6 +65,7 @@ typedef struct {
     uint8_t type;            // TEXTYPE_*
     bool shadow, is_array, is_image, bindless;
     uint32_t bindless_cbuf, bindless_offset;
+    bool storage;            // a storage image (SULD / SUST on a bound image: imageLoad / imageStore, GLSL only)
 } ShaderTexture;
 
 typedef struct {

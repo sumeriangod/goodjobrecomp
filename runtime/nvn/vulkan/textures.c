@@ -326,6 +326,9 @@ static void create_image(NvnTexture *t, TexBackend *b) {
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (depthfmt) usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     else if (format_supports(vf, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    // the format shaders read and write as storage images (maxwell/translate.c image_slot): only that one, so no other
+    // image loses what a storage use can cost (compression)
+    if (vf == VK_FORMAT_R16G16B16A16_UINT && format_supports(vf, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) usage |= VK_IMAGE_USAGE_STORAGE_BIT;
     VkImageCreateFlags flags = 0;
     if (!depthfmt) flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;  // format views (NVN texture views, raw sRGB views)
     if (type == VK_IMAGE_TYPE_2D && layers >= 6 && tw == th && samples == 1) flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
@@ -790,6 +793,9 @@ VkImageView vk_image_view(TexBackend *b, VkImageViewType type, VkFormat fmt, uin
     prof_views_created++;
     VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = b->image, .viewType = type,
                                 .format = fmt, .components = sw, .subresourceRange = {aspect, lv0, nlv, ly0, nly}};
+    // (a storage image's view in a format without storage use, an NVN texture view: only sampled and drawn to)
+    VkImageViewUsageCreateInfo vu = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, .usage = b->usage & ~VK_IMAGE_USAGE_STORAGE_BIT};
+    if ((b->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !format_supports(fmt, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) vi.pNext = &vu;
     VkImageView v;
     if (vkCreateImageView(g_vk.dev, &vi, NULL, &v) != VK_SUCCESS) {
         static int nfail;
@@ -826,6 +832,14 @@ VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool 
     if (v && (v->setmask & 4) && !(b->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))) {
         VkFormat vf = fmt_of(v->format).vf;
         if (vk_format(t->format) == b->format) fmt = vf;  // (fallback images keep their own format)
+    }
+    // A 32-bit integer texture sampled: the shaders read every texture as float and take its bits (maxwell/translate.c,
+    // as the console's fetch returns an integer texel's bits), and Vulkan leaves a float read of an integer view
+    // undefined (it may differ per GPU). A float view of the same bits instead. (8 / 16-bit ones have no such view.)
+    if (!render) {
+        if (fmt == VK_FORMAT_R32_UINT || fmt == VK_FORMAT_R32_SINT) fmt = VK_FORMAT_R32_SFLOAT;
+        else if (fmt == VK_FORMAT_R32G32_UINT || fmt == VK_FORMAT_R32G32_SINT) fmt = VK_FORMAT_R32G32_SFLOAT;
+        else if (fmt == VK_FORMAT_R32G32B32A32_UINT || fmt == VK_FORMAT_R32G32B32A32_SINT) fmt = VK_FORMAT_R32G32B32A32_SFLOAT;
     }
     uint32_t lv0 = v && (v->setmask & 1) ? v->base_level : 0;
     uint32_t nlv = v && (v->setmask & 1) && v->num_levels ? v->num_levels : b->levels - (lv0 < b->levels ? lv0 : 0);
@@ -971,6 +985,40 @@ VkImageView vk_dummy_view(int textype) {
     b->layers = cube ? 6 : 1;
     views[textype] = vk_image_view(b, vt, b->format, 0, 1, 0, cube ? 6 : 1, IDENTITY, VK_IMAGE_ASPECT_COLOR_BIT);
     return views[textype];
+}
+
+// A 2D texture as a storage image (maxwell/translate.c image_slot): level 0 in its own format, RGBA16UI, made with
+// storage use (create_image). VK_NULL_HANDLE for anything else. The GPU writes it: as a render target, its memory
+// isn't uploaded over it any more.
+VkImageView vk_storage_view(NvnTexture *t) {
+    TexBackend *b = vk_tex(t, true);
+    if (!b || !b->image || !(b->usage & VK_IMAGE_USAGE_STORAGE_BIT) || b->format != VK_FORMAT_R16G16B16A16_UINT ||
+        b->base_type != VK_IMAGE_VIEW_TYPE_2D || b->samples > 1)
+        return VK_NULL_HANDLE;
+    return vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, b->format, 0, 1, 0, 1, IDENTITY, VK_IMAGE_ASPECT_COLOR_BIT);
+}
+
+// A 1x1 RGBA16UI storage image of zeros for a storage image slot with nothing (usable) bound
+VkImageView vk_dummy_storage_view(void) {
+    static TexBackend b;
+    static VkImageView view;
+    if (view) return view;
+    VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+                            .format = VK_FORMAT_R16G16B16A16_UINT, .extent = {1, 1, 1}, .mipLevels = 1, .arrayLayers = 1,
+                            .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+                            .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+    VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &b.image, &b.mem, NULL));
+    VkCommandBuffer cb = vk_upload_cmd();
+    vk_image_init_layout(cb, b.image, VK_IMAGE_ASPECT_COLOR_BIT);
+    VkClearColorValue zero = {{0, 0, 0, 0}};
+    VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(cb, b.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &all);
+    b.format = VK_FORMAT_R16G16B16A16_UINT;
+    b.usage = ci.usage;
+    b.levels = b.layers = 1;
+    view = vk_image_view(&b, VK_IMAGE_VIEW_TYPE_2D, b.format, 0, 1, 0, 1, IDENTITY, VK_IMAGE_ASPECT_COLOR_BIT);
+    return view;
 }
 
 // ================================================================== samplers

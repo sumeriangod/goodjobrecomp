@@ -891,10 +891,10 @@ static void emit_tex(Ctx *c, uint64_t w, bool bindless, uint32_t pc) {
     int slot;
     if (bindless) {
         uint32_t bank, off;
-        if (!bindless_source(c, pc, b, &bank, &off)) {  // a dynamic handle (bl_dynamic): 2D, cube or 2D array, no offsets
-            char s[96], co[256], lodv[48] = "0.0f", call[800];
+        if (!bindless_source(c, pc, b, &bank, &off)) {  // a dynamic handle (bl_dynamic): 2D, cube or 2D array; offsets on 2D
+            char s[96], co[512], lodv[48] = "0.0f", call[1100];
             bool kind_ok = type == TEXTYPE_2D || type == TEXTYPE_CUBE || type == TEXTYPE_2D_ARRAY || (type == TEXTYPE_3D && !dc);
-            if (!kind_ok || aoffi || (lod_mode != 0 && lod_mode != 1 && lod_mode != 2 && lod_mode != 3)) {
+            if (!kind_ok || (aoffi && type != TEXTYPE_2D) || (lod_mode != 0 && lod_mode != 1 && lod_mode != 2 && lod_mode != 3)) {
                 fail(c, "dynamic bindless tex: type %d dc %d aoffi %d lod %d", type, dc, aoffi, lod_mode);
                 return;
             }
@@ -912,6 +912,14 @@ static void emit_tex(Ctx *c, uint64_t w, bool bindless, uint32_t pc) {
             if (type == TEXTYPE_CUBE || type == TEXTYPE_3D) { sprintf(co + strlen(co), ", as_type<float>(r%d)", ar + 2); c->reg_used[ar + 2] = 1; }
             if (array) { sprintf(co + strlen(co), ", float(r%d)", a); c->reg_used[a] = 1; }  // (unclamped: no size here)
             if (lod_mode >= 2) { sprintf(lodv, "as_type<float>(r%d)", p); c->reg_used[p++] = 1; }
+            if (aoffi) {  // (2D) the coordinates moved by offset / size of the level, as glsl_sample (no constant offset)
+                char lv[64] = "0";
+                if (lod_mode == 3) sprintf(lv, "int(%s)", lodv);
+                sprintf(co, "as_type<float>(r%d) + float(int(r%d << 28) >> 28) / float(textureSize(%s, %s).x), "
+                            "as_type<float>(r%d) + float(int(r%d << 24) >> 28) / float(textureSize(%s, %s).y)",
+                        ar, p, s, lv, ar + 1, p, s, lv);
+                c->reg_used[p++] = 1;
+            }
             if (dc) { sprintf(co + strlen(co), ", as_type<float>(r%d)", p); c->reg_used[p++] = 1; }
             int n = (type == TEXTYPE_2D ? 2 : 3) + (dc ? 1 : 0);
             bool frag = c->stage == STAGE_FRAGMENT;  // (implicit levels only there: elsewhere level 0, a bias as the level)
@@ -1012,12 +1020,21 @@ static void emit_tld_b(Ctx *c, uint64_t w, uint32_t pc) {
     write_tex_result(c, slot, call, mask, d, RZ, false, false);
 }
 
-// SULD (surface load), in the one form the game's shaders use: bindless (the handle register at bits 39-46, loaded
-// from the driver's binding table c[2]: an image bound with nvnCommandBufferBindImage), formatted (.D), 2D, 64 bits,
-// integer coordinates at Ra. Read as a texel fetch of the image's texture (the Vulkan renderer binds no storage
-// images); GLSL only.
-// shortcut: the 64 bits are taken as RGBA16F (two packHalf2x16): other 64-bit formats need the image's format
-// passed in (rscale[1 + slot].zw are free)
+// An image bound with nvnCommandBufferBindImage (its handle in the driver's binding table c[2]), read and written as a
+// storage image (imageLoad / imageStore: exact bits, as the console's surface accesses).
+// shortcut: storage images are RGBA16UI, the one format seen (MPS's 120x68 per-tile image, nvn format 0x2c); the
+// renderer binds an image of another format as a blank one (exec.c storage_info). Other formats need the image's format
+// in the shader key.
+static int image_slot(Ctx *c, uint32_t bank, uint32_t off) {
+    int slot = tex_slot_bindless(c, bank, off, TEXTYPE_2D, false, false);
+    c->info->tex[slot].is_image = c->info->tex[slot].storage = true;
+    return slot;
+}
+
+// SULD (surface load), in the one form the game's shaders use: bindless (the handle register at bits 39-46), raw (.D),
+// 2D, 64 bits, integer coordinates at Ra. GLSL only. A bound image (image_slot): its two 16-bit pairs. A computed
+// handle: the texture of the pool with that id, through the bindless arrays.
+// shortcut: a computed handle's 64 bits are taken as RGBA16F (two packHalf2x16), none seen in a game yet
 static void emit_suld(Ctx *c, uint64_t w, uint32_t pc) {
     int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8), h = (int)bits(w, 39, 8);
     if (!c->glsl) { fail(c, "suld (msl)"); return; }
@@ -1027,20 +1044,41 @@ static void emit_suld(Ctx *c, uint64_t w, uint32_t pc) {
     }
     uint32_t bank, off;
     c->reg_used[a] = c->reg_used[a + 1] = 1;
-    if (!bindless_source(c, pc, h, &bank, &off)) {  // a dynamic handle (bl_dynamic)
+    bool bound = bindless_source(c, pc, h, &bank, &off);
+    if (!bound) {  // a dynamic handle (bl_dynamic)
         char s[64];
         if (!bl_dynamic(c, h, s, sizeof s)) return;
         sp(&c->body, "    { vec4 sv = texelFetch(%s, ivec2(rsc(uvec2(r%d, r%d), BLSC(r%d))), 0);\n", s, a, a + 1, h);
     } else {
-        int slot = tex_slot_bindless(c, bank, off, TEXTYPE_2D, false, false);
-        c->info->tex[slot].is_image = true;
-        sp(&c->body, "    { vec4 sv = texelFetch(t%d, ivec2(%s), 0);\n", slot, RSC2(c, slot, "uint2(r%d, r%d)", a, a + 1));
+        int slot = image_slot(c, bank, off);  // (outside the image: 0, as the hardware's .IGN; Vulkan leaves it undefined)
+        sp(&c->body, "    { ivec2 sc = ivec2(%s); uvec4 sv = all(lessThan(uvec2(sc), uvec2(imageSize(t%d)))) ? imageLoad(t%d, sc) : uvec4(0u);\n",
+           RSC2(c, slot, "uint2(r%d, r%d)", a, a + 1), slot, slot);
     }
     if (d != RZ) {
         c->reg_used[d] = c->reg_used[d + 1] = 1;
-        sp(&c->body, "      r%d = packHalf2x16(sv.xy); r%d = packHalf2x16(sv.zw);\n", d, d + 1);
+        if (bound) sp(&c->body, "      r%d = sv.x | (sv.y << 16u); r%d = sv.z | (sv.w << 16u);\n", d, d + 1);
+        else sp(&c->body, "      r%d = packHalf2x16(sv.xy); r%d = packHalf2x16(sv.zw);\n", d, d + 1);
     }
     sp(&c->body, "    }\n");
+}
+
+// SUST.P (surface store, formatted), as SULD: bindless, 2D, integer coordinates at Ra; all four components (the
+// values at Rd..Rd+3). GLSL only; the image is a storage image (image_slot).
+static void emit_sust(Ctx *c, uint64_t w, uint32_t pc) {
+    int v = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8), h = (int)bits(w, 39, 8);
+    if (!c->glsl) { fail(c, "sust (msl)"); return; }
+    if (bits(w, 51, 1) || bits(w, 52, 1) || bits(w, 33, 3) != 3 || bits(w, 20, 4) != 0xF || bits(w, 49, 2)) {
+        fail(c, "sust form %016llx", (unsigned long long)w);
+        return;
+    }
+    uint32_t bank, off;
+    if (!bindless_source(c, pc, h, &bank, &off)) { fail(c, "sust: computed handle"); return; }
+    int slot = image_slot(c, bank, off);
+    c->reg_used[a] = c->reg_used[a + 1] = 1;
+    for (int k = 0; k < 4 && v != RZ; k++) c->reg_used[v + k] = 1;
+    sp(&c->body, "    { ivec2 sc = ivec2(%s); if (all(lessThan(uvec2(sc), uvec2(imageSize(t%d))))) imageStore(t%d, sc, uvec4(%s, %s, %s, %s)); }\n",
+       RSC2(c, slot, "uint2(r%d, r%d)", a, a + 1), slot, slot, R(v), R(v == RZ ? RZ : v + 1), R(v == RZ ? RZ : v + 2),
+       R(v == RZ ? RZ : v + 3));  // (outside the image: dropped, as SULD)
 }
 
 // TLD4 (texture gather): four texels' component `comp` around the coordinate. Operands as TEX: Ra = [layer], coords;
@@ -1328,6 +1366,15 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         emit_tld_b(c, w, pc);
     } else if (OPM(0xeb10000000000000ull, 0xfff8000000000000ull)) {  // SULD
         emit_suld(c, w, pc);
+    } else if (OPM(0xeb20000000000000ull, 0xfff8000000000000ull)) {  // SUST
+        emit_sust(c, w, pc);
+    } else if (OPM(0x50d8000000000000ull, 0xfff8000000000000ull)) {  // VOTE
+        // a warp of one thread, as S2R's lane id 0: the ballot is this thread's bit, ALL / ANY its predicate, EQ true
+        int mode = (int)bits(w, 48, 2), pd = (int)bits(w, 45, 3);
+        const char *ps = P((int)bits(w, 39, 3), bits(w, 42, 1));
+        if (mode == 3) fail(c, "vote mode 3");
+        if (d != RZ) { sprintf(t, "(%s ? 1u : 0u)", ps); set_reg(c, d, t); }
+        if (pd != PT) { c->pred_used[pd] = 1; sp(&c->body, "    p%d = %s;\n", pd, mode == 2 ? "true" : ps); }
     } else if (OPM(0xdf48000000000000ull, 0xfff8000000000000ull) || OPM(0xdf50000000000000ull, 0xfff8000000000000ull)) {
         // TXQ; TXQ.B (bindless): the handle in Ra, the level after it
         uint32_t index = (uint32_t)bits(w, 36, 13);
@@ -1845,6 +1892,37 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         if (right) sprintf(t, "uint((((ulong(%s) << 32) | ulong(%s)) >> (%s & 31u)))", hi, R(a), sh);
         else sprintf(t, "uint((((ulong(%s) << 32) | ulong(%s)) << (%s & 31u)) >> 32)", hi, R(a), sh);
         set_reg(c, d, t);
+    } else if (OPM(0xebf8000000000000ull, 0xfff8000000000000ull)) {  // RED (global reduction, no result)
+        // RED[.E].op.size [Ra + imm20], Rd: an atomic on a heap word, the address as LDG / STG's. GLSL only; 32-bit,
+        // the ops a uint word does as both signed and unsigned (MIN / MAX: U32 only)
+        static const char *const fn[] = {"atomicAdd", "atomicMin", "atomicMax", NULL, NULL, "atomicAnd", "atomicOr", "atomicXor"};
+        int op = (int)bits(w, 23, 3), size = (int)bits(w, 20, 3);
+        int64_t off = sbits(w, 28, 20);
+        if (!c->glsl || !fn[op] || size > 1 || (size == 1 && (op == 1 || op == 2))) {
+            fail(c, "red %016llx", (unsigned long long)w);
+        } else {
+            char addr[256];
+            if (a == RZ) sprintf(addr, "ulong(%lld)", (long long)off);
+            else if (bits(w, 48, 1)) sprintf(addr, "((ulong(%s) << 32 | ulong(%s)) + ulong(%lld))", R(a + 1), R(a), (long long)off);
+            else sprintf(addr, "(ulong(%s) + ulong(%lld))", R(a), (long long)off);
+            c->info->uses_gmem = true;
+            c->uses_gmem_store = true;
+            c->info->uses_gmem_store = true;
+            if (maxwell_glsl_bda)
+                sp(&c->body, "    { ulong ga = %s - 0x%llxul; bool ok = ga < gmem_lim;\n", addr, (unsigned long long)maxwell_gmem_base);
+            else
+                sp(&c->body, "    { ulong ga = %s - 0x%llxul; bool ok = ga < 0x%llxul;\n", addr,
+                   (unsigned long long)maxwell_gmem_base, (unsigned long long)maxwell_gmem_size);
+            if (c->stage == STAGE_COMPUTE || maxwell_glsl_gmap_gfx) {  // (the copies of the storage buffers first: LDG)
+                c->info->uses_gmem_map = true;
+                sp(&c->body, "      uint fw = ok ? gfind(uint(ga)) : 0xFFFFFFFFu;\n");
+                sp(&c->body, "      if (fw != 0xFFFFFFFFu) %s(gfast_.w[fw], %s); else if (ok) %s(gmem_.w[uint(ga >> 2)], %s);\n",
+                   fn[op], R(d), fn[op], R(d));
+            } else {
+                sp(&c->body, "      if (ok) %s(gmem_.w[uint(ga >> 2)], %s);\n", fn[op], R(d));
+            }
+            sp(&c->body, "    }\n");
+        }
     } else if (OPM(0xeed0000000000000ull, 0xfff8000000000000ull) || OPM(0xeed8000000000000ull, 0xfff8000000000000ull)) {  // LDG / STG
         bool store = bits(w, 51, 1);
         bool wide = bits(w, 45, 1);
@@ -2325,6 +2403,11 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     }
     for (int i = 0; i < info->ntex; i++) {
         ShaderTexture *t = &info->tex[i];
+        if (t->storage) {  // (image_slot: RGBA16UI)
+            sp(&s, "layout(set = %d, binding = %d, rgba16ui) uniform uimage2D t%d;\n", set, 32 + i, i);
+            sp(&s, "ivec3 tsize%d(int l) { return ivec3(imageSize(t%d), 1); }\n", i, i);
+            continue;
+        }
         sp(&s, "layout(set = %d, binding = %d) uniform %s t%d;\n", set, 32 + i, glsl_sampler_type(t), i);
         // size of level l as (width, height, depth or layers)
         switch (t->type) {

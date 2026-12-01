@@ -516,9 +516,10 @@ VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
             if (s->npools == 16) FATAL("descriptor pools exhausted\n");
             VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 32768}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4096},
                                             {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32768},
-                                            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1024}};
+                                            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1024},
+                                            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1024}};
             VkDescriptorPoolCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 8192,
-                                             .poolSizeCount = 5, .pPoolSizes = sizes};
+                                             .poolSizeCount = 6, .pPoolSizes = sizes};
             VK_CHECK(vkCreateDescriptorPool(g_vk.dev, &ci, NULL, &s->pools[s->npools++]));
         }
         VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
@@ -3018,8 +3019,30 @@ void vk_exec_reset(void) {
     st_defaults();
 }
 
+// A storage image slot (maxwell/translate.c image_slot): the bound image's storage view, its scale as a texture's; a
+// blank image where that is not an image the renderer made for storage use (textures.c vk_storage_view)
+static void storage_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo *out, float sc[2], uint32_t wh[2]) {
+    uint64_t h = texture_handle(stage, &si->tex[i]);
+    uint32_t tic = h & 0xFFFFF;
+    VkImageView view = VK_NULL_HANDLE;
+    sc[0] = sc[1] = 1;
+    wh[0] = wh[1] = 0;
+    if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
+        NvnTexture *t = ((NvnTexEntry *)st.tpool->entries)[tic].tex;
+        if (t) {
+            view = vk_storage_view(t);
+            static int nlog;
+            if (!view && nlog < 6) { nlog++; LOG("[image] not a storage image: nvn format %#x, %ux%u (a blank one instead)\n", t->format, t->width, t->height); }
+            renderer_texture_scale(t, &sc[0], &sc[1]);
+            wh[0] = t->width; wh[1] = t->height;
+        }
+    }
+    *out = (VkDescriptorImageInfo){VK_NULL_HANDLE, view ? view : vk_dummy_storage_view(), VK_IMAGE_LAYOUT_GENERAL};
+}
+
 static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo *out, float sc[2], uint32_t wh[2]) {
     ShaderTexture *st_ = &si->tex[i];
+    if (st_->storage) { storage_info(stage, si, i, out, sc, wh); return; }
     uint64_t h = texture_handle(stage, st_);
     VkImageView view = VK_NULL_HANDLE;
     VkSampler smp = VK_NULL_HANDLE;
@@ -3028,10 +3051,6 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
     wh[0] = wh[1] = 0;
     if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
         NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
-        if (e->tex && st_->is_image) {  // (SULD reads it as RGBA16F: maxwell/translate.c emit_suld)
-            static int nlog;
-            if (nlog < 6) { nlog++; LOG("[image] read as RGBA16F: texture %p, nvn format %#x, %ux%u\n", (void *)e->tex, e->tex->format, e->tex->width, e->tex->height); }
-        }
         if (e->tex) {
             // Per-frame memo: ~2400 lookups per overworld frame recomputed the view (format / range math, cache
             // probe). The first lookup of a frame still runs vk_view (upload check); a view that may have been
@@ -3163,11 +3182,12 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
         if (b->set != set) continue;
         w[n] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = b->binding,
                                       .descriptorCount = 1, .descriptorType = b->type};
-        if (b->type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && b->binding >= 32) {
+        if ((b->type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || b->type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) && b->binding >= 32) {
             int ti = (int)b->binding - 32;
             float sc[2]; uint32_t wh[2];
             if (ti < si->ntex && pre_ii && ti < 64) { ii[n] = pre_ii[ti]; sc[0] = tex_sc[sg][ti][0]; sc[1] = tex_sc[sg][ti][1]; wh[0] = tex_wh[sg][ti][0]; wh[1] = tex_wh[sg][ti][1]; }
-            else if (ti < si->ntex) texture_info(stage, si, ti, &ii[n], sc, wh);
+            else if (ti < si->ntex) texture_info(stage, si, ti, &ii[n], sc, wh);  // (a storage slot: storage_info)
+            else if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) { ii[n] = (VkDescriptorImageInfo){VK_NULL_HANDLE, vk_dummy_storage_view(), VK_IMAGE_LAYOUT_GENERAL}; sc[0] = sc[1] = 1; wh[0] = wh[1] = 0; }
             else { ii[n] = (VkDescriptorImageInfo){vk_default_sampler(true), vk_dummy_view(TEXTYPE_2D), VK_IMAGE_LAYOUT_GENERAL}; sc[0] = sc[1] = 1; wh[0] = wh[1] = 0; }
             if (ti < 64) {
                 tex_sc[sg][ti][0] = sc[0]; tex_sc[sg][ti][1] = sc[1];
