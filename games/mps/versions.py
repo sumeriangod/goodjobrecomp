@@ -56,6 +56,14 @@ PROGRAM_NCA_IDS = {}
 EXEFS_FILES = ('main', 'subsdk0', 'subsdk1', 'sdk', 'rtld', 'main.npdm')
 ROMFS_MARKERS = ('Archive', 'nro', 'stream')  # (top-level folders of its RomFS)
 ROMFS_MIN_FILES = 500  # (814 in 1.0.0)
+# The board's code, changed by each update: its NRO build id tells the RomFS's version. A 1.0.0 RomFS (no update's
+# layered over it) under a 1.1.x ExeFS crashed a player's game when a board ended: that board code calls a main
+# function 1.1.x no longer has.
+ROMFS_MARKER = 'nro/NX_Release/hsbd01.nro'
+ROMFS_BUILD_IDS = {
+    '1.1.1': '489289761bb3174e88b6b617b98c206b0192eb1c',
+    '1.1.0': 'b401ec730990fe1907d7d2f64b731e723e4940b1',
+}
 
 
 def version_of_build_id(module, build_id):

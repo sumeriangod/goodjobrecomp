@@ -68,7 +68,7 @@ def masked(text):
 def build_id(path):
     with open(path, 'rb') as f:
         head = f.read(0x60)
-    if head[:4] != b'NSO0':
+    if head[:4] != b'NSO0' and head[0x10:0x14] != b'NRO0':  # (an NRO's id is at the same offset)
         return None
     return head[0x40:0x60].rstrip(b'\0').hex()
 
@@ -622,6 +622,15 @@ def setup_from_sources(sources, out, keys, hactool, check_hashes=True):
         raise SetupError('ROMFS_SMALL', f'The game data has only {n} files',
                          'The RomFS looks incomplete: extract it again (the whole RomFS of the game'
                          f'{" with the update" if NEEDS_UPDATE else ""}).')
+    try:
+        got = build_id(os.path.join(dst, versions.ROMFS_MARKER))
+    except OSError:
+        got = None
+    if got != versions.ROMFS_BUILD_IDS[ver]:
+        rv = next((v for v, i in versions.ROMFS_BUILD_IDS.items() if i == got), None)
+        raise SetupError('ROMFS_VERSION', f'The game data (RomFS) is {"version " + rv if rv else "of another version"}, '
+                         f'not {ver} like the game code (ExeFS)',
+                         f'Extract the RomFS again with the {ver} update applied, the same version as the ExeFS.')
     say('found', f'RomFS: {n} files')
     with open(os.path.join(out, 'setup.json'), 'w', encoding='utf-8') as f:
         # (sources as given: the launcher compares them with what the player chose)
