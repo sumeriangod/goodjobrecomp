@@ -555,9 +555,18 @@ static bool bindless_source(Ctx *c, uint32_t pc, int r, uint32_t *bank, uint32_t
         uint64_t w = ((const uint64_t *)c->code)[i];
         int d = (int)bits(w, 0, 8);
         bool texop = (w >> 60) == 0xc || (w >> 60) == 0xd;  // texture results: up to four registers from d
-        if (texop && d < r && r < d + 4) return false;
+        // (TEX / TEX.B / TLD.B / TLD4 / TLD4.B: one register per component of the mask at bit 31 - a one-component
+        // fetch into r18 left Eatsa Pizza's colour pass a handle in r19 it took as written, and it never drew)
+        bool masked = (w & 0xfc38000000000000ull) == 0xc038000000000000ull || (w & 0xfff8000000000000ull) == 0xdeb8000000000000ull ||
+                      (w & 0xff78000000000000ull) == 0xdd38000000000000ull || (w & 0xfc00000000000000ull) == 0xc800000000000000ull ||
+                      (w & 0xfff8000000000000ull) == 0xdef8000000000000ull;
+        int nres = masked ? __builtin_popcount((unsigned)bits(w, 31, 4)) : 4;
+        if (texop && d < r && r < d + nres) return false;
         if (d != r) continue;
-        if ((w & 0xfff8000000000000ull) == 0x4c98000000000000ull) {  // MOV Rd, c[bank][offset]
+        // MOV Rd, c[bank][offset], or IADD Rd, RZ, c[bank][offset] without negation or carry (Eatsa Pizza's vertex
+        // shader: the dynamic path read c[2] as zeros and the pizza was never drawn)
+        if ((w & 0xfff8000000000000ull) == 0x4c98000000000000ull ||
+            ((w & 0xfff8000000000000ull) == 0x4c10000000000000ull && bits(w, 8, 8) == RZ && !bits(w, 43, 1) && !bits(w, 47, 2))) {
             *bank = (uint32_t)bits(w, 34, 5);
             *off = (uint32_t)bits(w, 20, 14) * 4;
             return true;
