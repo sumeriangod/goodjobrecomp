@@ -4089,13 +4089,17 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
     vk_full_barrier(cb);
     uint64_t out_row = (uint64_t)wb * out_bpb;
     VkSpan s = vk_transient(out_row * hb * nz, 16);
+    // (the bytes the game last declared complete, when it did: nvn_snapshot_take)
+    const uint8_t *base = nvn_snapshot_acquire(src, (uint64_t)(nz - 1) * img + (uint64_t)(hb - 1) * row + (uint64_t)wb * fi->bpb);
     for (uint32_t z = 0; z < nz; z++)
         for (uint32_t y = 0; y < hb; y++) {
-            const uint8_t *sr = (const uint8_t *)(uintptr_t)(src + (uint64_t)z * img + (uint64_t)y * row);
+            uint64_t o = (uint64_t)z * img + (uint64_t)y * row;
+            const uint8_t *sr = base ? base + o : (const uint8_t *)(uintptr_t)(src + o);
             uint8_t *dr = (uint8_t *)s.ptr + ((uint64_t)z * hb + y) * out_row;
             if (out_bpb == fi->bpb) memcpy(dr, sr, out_row);
             else for (uint32_t x = 0; x < wb; x++) { memcpy(dr + x * 4, sr + x * 3, 3); dr[x * 4 + 3] = 255; }
         }
+    if (base) nvn_snapshot_release();
     VkBufferImageCopy c = {.bufferOffset = s.off, .bufferRowLength = wb * fi->bw, .bufferImageHeight = hb * fi->bh,
                            .imageSubresource = {b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : b->aspect,
                                                 (uint32_t)level, array ? (uint32_t)rg[2] : 0, array ? nz : 1},
@@ -4104,7 +4108,8 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
     vkCmdCopyBufferToImage(cb, s.buf, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
 }
 
-static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
+// pitch: rows that far apart (a pitch-linear texture's own memory) instead of the command's copy strides
+static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst, uint64_t pitch) {
     NvnTexture *t = (NvnTexture *)(uintptr_t)src->tex;
     if (!t || !dst || dst < HEAP_BASE) return;
     t = alias_read(t);
@@ -4114,6 +4119,7 @@ static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
     int level;
     uint64_t row, img;
     copy_region_dims(t, src, &fi, rg, &level, &row, &img);
+    if (pitch && fi && fi->bh) row = pitch, img = pitch * (((uint32_t)rg[4] + fi->bh - 1) / fi->bh);
     if (!fi || !fi->bpb || fi->bpb == 3 || row % fi->bpb) return;
     TexBackend *b = vk_tex(t, false);
     float tsx, tsy;
@@ -4152,7 +4158,7 @@ static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
     if (small_mem) vmaDestroyImage(g_vk.vma, srcimg, small_mem);
 }
 
-static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t flags) {
+static void copy_texture_gpu(const TexRefRec *src, const TexRefRec *dst, uint64_t flags) {
     snap_reason = "tex2tex"; snapshots_invalidate(NULL);
     NvnTexture *st_ = (NvnTexture *)(uintptr_t)src->tex, *dt = (NvnTexture *)(uintptr_t)dst->tex;
     if (!st_ || !dt) return;
@@ -4233,6 +4239,17 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     dl_note("  blit %p lv%u/%u %ux%u (%d,%d %dx%d) -> %p lv%u/%u %ux%u (%d,%d %dx%d) %s", (void *)s->image, slv, s->levels, s->width,
             s->height, sx0, sy0, sw, sh, (void *)d->image, dlv, d->levels, d->width, d->height, dx0, dy0, dw, dh, linear ? "linear" : "nearest");
     vkCmdBlitImage(cb, s->image, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+}
+
+// A copy into a pitch-linear texture: the game reads its memory on the CPU afterwards (Eatsa Pizza's pizza maps,
+// nd::NdRender::TextureCopyRequest), as on the console, where the GPU wrote it there. So the result is read back
+// into that memory, waited on (rare: a few copies when a minigame starts).
+static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t flags) {
+    copy_texture_gpu(src, dst, flags);
+    NvnTexture *dt = (NvnTexture *)(uintptr_t)dst->tex;
+    if (!dt || !nvn_texture_pitch(dt->flags) || !dt->stride) return;
+    TexRefRec whole = {.tex = dst->tex};  // (the whole level 0: a pitch texture has one, rows at its stride)
+    copy_texture_to_buffer(&whole, dt->addr, dt->stride);
 }
 
 // ================================================================== present helpers (device.c)
@@ -4933,7 +4950,7 @@ static void exec_list(uint64_t handle, int depth) {
         case CMD_COPY_TEXTURE_TO_TEXTURE: { const TexRefRec *t = x; copy_texture(&t[0], &t[1], r->x[6]); break; }
         case CMD_DOWNSAMPLE: { const TexRefRec *t = x; copy_texture(&t[0], &t[1], 1); break; }
         case CMD_COPY_BUFFER_TO_TEXTURE: copy_buffer_to_texture(r->x[0], x); break;
-        case CMD_COPY_TEXTURE_TO_BUFFER: copy_texture_to_buffer(x, r->x[3]); break;
+        case CMD_COPY_TEXTURE_TO_BUFFER: copy_texture_to_buffer(x, r->x[3], 0); break;
         case CMD_COPY_BUFFER_TO_BUFFER:
             wait_why = "buffer -> buffer copy";
             renderer_flush();

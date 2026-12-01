@@ -154,3 +154,11 @@ void renderer_prefetch_verify(void);              // (LARECOMP_PREFETCH_VERIFY=1
 void backend_present(NvnTexture *tex);            // show a texture in the window
 void backend_texture_destroyed(NvnTexture *tex);
 void backend_pool_written(uint64_t addr, uint64_t size);
+
+// Guest memory a game finished writing for a coming GPU copy (games/mps/dyntex.c: a dynamic texture's Unlock): the
+// copy reads that snapshot instead of the memory, which the game may already be rewriting (objects.c).
+void nvn_snapshot_take(uint64_t addr, uint64_t size);
+// The snapshot holding [addr, addr + size), taken lately: its bytes, locked until nvn_snapshot_release (NULL: none,
+// read the memory). It is used once.
+const uint8_t *nvn_snapshot_acquire(uint64_t addr, uint64_t size);
+void nvn_snapshot_release(void);

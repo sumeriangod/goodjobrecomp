@@ -978,3 +978,49 @@ NVN(nvnVertexStreamStateSetStride) { G(uint32_t, A(0), 0) = (uint32_t)A(1); }
 NVN(nvnVertexStreamStateSetDivisor) { G(uint32_t, A(0), 4) = (uint32_t)A(1); }
 NVN(nvnVertexStreamStateGetStride) { RET(G(uint32_t, A(0), 0)); }
 NVN(nvnVertexStreamStateGetDivisor) { RET(G(uint32_t, A(0), 4)); }
+
+// ================================================================== snapshots for GPU copies (nvn.h)
+// Eatsa Pizza edits its pizza maps on the game thread at any time (its dynamic textures don't wait for the GPU on
+// Lock), and its fragment check marks them with zeros while it works: copied mid-way, black squares where a player
+// was eating. The console's GPU copy rarely lands there; ours runs at submission, while the game thread goes on.
+// shortcut: a snapshot older than SNAP_NS isn't used (a buffer at that address since may be another one); keyed
+// by the game's buffer address, 8 of them.
+#define SNAP_N 8
+#define SNAP_NS 200000000ull
+static struct { uint64_t addr, size, ns; uint8_t *data; } snaps[SNAP_N];
+static pthread_mutex_t snap_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void nvn_snapshot_take(uint64_t addr, uint64_t size) {
+    if (!addr || !size || size > (64u << 20)) return;
+    pthread_mutex_lock(&snap_lock);
+    int k = 0;
+    for (int i = 0; i < SNAP_N; i++) {
+        if (snaps[i].addr == addr) { k = i; break; }
+        if (snaps[i].ns < snaps[k].ns) k = i;  // (else the oldest, or a free one)
+    }
+    if (snaps[k].size != size) {
+        free(snaps[k].data);
+        snaps[k].data = malloc(size);
+    }
+    if (snaps[k].data) {
+        memcpy(snaps[k].data, (const void *)(uintptr_t)addr, size);
+        snaps[k].addr = addr, snaps[k].size = size, snaps[k].ns = plat_now_ns();
+    } else {
+        snaps[k].addr = snaps[k].size = snaps[k].ns = 0;
+    }
+    pthread_mutex_unlock(&snap_lock);
+}
+
+const uint8_t *nvn_snapshot_acquire(uint64_t addr, uint64_t size) {
+    pthread_mutex_lock(&snap_lock);
+    uint64_t now = plat_now_ns();
+    for (int i = 0; i < SNAP_N; i++)
+        if (snaps[i].addr && addr >= snaps[i].addr && addr + size <= snaps[i].addr + snaps[i].size && now - snaps[i].ns < SNAP_NS) {
+            snaps[i].ns = 0;  // (used once: the next copy needs a newer one)
+            return snaps[i].data + (addr - snaps[i].addr);
+        }
+    pthread_mutex_unlock(&snap_lock);
+    return NULL;
+}
+
+void nvn_snapshot_release(void) { pthread_mutex_unlock(&snap_lock); }
