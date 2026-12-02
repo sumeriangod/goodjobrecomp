@@ -511,12 +511,14 @@ static uint32_t svc_arbitrate_unlock(uint64_t addr) {
 static uint32_t svc_wait_process_wide_key(uint64_t mutex, uint64_t key, uint32_t tag, int64_t timeout) {
     pthread_mutex_lock(&g_klock);
     KThread *t = t_cur;
+    // The key reads 1 before the mutex is free, as on Horizon: the SDK's Signal skips the svc while the key is 0, so
+    // a thread that took the freed mutex, set the condition and signalled in that gap was lost (the physics freeze)
+    __atomic_store_n(u32p(key), 1, __ATOMIC_SEQ_CST);
     mutex_release(mutex);
     t->wait_kind = WAIT_CONDVAR;
     t->wait_addr = key;
     t->wait_mutex = mutex;
     t->wait_tag = tag;
-    __atomic_store_n(u32p(key), 1, __ATOMIC_SEQ_CST);
     uint32_t r = block_current(timeout);
     // Only a signalled wait (R_OK) returns holding the mutex. Timed out or cancelled, it returns without it, as on
     // Horizon: the SDK locks it again itself on 0xEA01 (nn::os TimedWait), so taking it here made that lock wait on
@@ -559,14 +561,19 @@ static void svc_signal_process_wide_key(uint64_t key, int32_t count) {
 enum { ARB_WAIT_LESS = 0, ARB_DEC_WAIT_LESS = 1, ARB_WAIT_EQ = 2 };
 enum { ARB_SIGNAL = 0, ARB_SIGNAL_INC_EQ = 1, ARB_SIGNAL_MOD_EQ = 2 };
 
+// Store `nv` if the word still holds *cur, else load it into *cur: the guest changes these words with its own atomics,
+// which g_klock does not stop, so a plain load then store could drop its change.
+static bool arb_cas(uint64_t addr, int32_t *cur, int32_t nv) {
+    return __atomic_compare_exchange_n((int32_t *)(uintptr_t)addr, cur, nv, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+
 static uint32_t svc_wait_for_address(uint64_t addr, uint32_t type, int32_t value, int64_t timeout) {
     pthread_mutex_lock(&g_klock);
     int32_t cur = (int32_t)__atomic_load_n(u32p(addr), __ATOMIC_SEQ_CST);
     bool wait;
     if (type == ARB_WAIT_LESS) wait = cur < value;
     else if (type == ARB_DEC_WAIT_LESS) {
-        wait = cur < value;
-        if (wait) __atomic_store_n(u32p(addr), (uint32_t)(cur - 1), __ATOMIC_SEQ_CST);
+        while ((wait = cur < value) && !arb_cas(addr, &cur, cur - 1)) {}
     } else if (type == ARB_WAIT_EQ) wait = cur == value;
     else { pthread_mutex_unlock(&g_klock); return R_INVALID_ENUM; }
     if (!wait) { pthread_mutex_unlock(&g_klock); return R_INVALID_STATE; }
@@ -599,8 +606,9 @@ static uint32_t svc_signal_to_address(uint64_t addr, uint32_t type, int32_t valu
     if (type == ARB_SIGNAL) {
         arbiter_wake(addr, count);
     } else if (type == ARB_SIGNAL_INC_EQ) {
+        while (cur == value && !arb_cas(addr, &cur, cur + 1)) {}
         if (cur != value) r = R_INVALID_STATE;
-        else { __atomic_store_n(u32p(addr), (uint32_t)(cur + 1), __ATOMIC_SEQ_CST); arbiter_wake(addr, count); }
+        else arbiter_wake(addr, count);
     } else if (type == ARB_SIGNAL_MOD_EQ) {
         int waiting = 0;
         for (KThread *t = g_waitlist; t; t = t->wnext)
@@ -608,8 +616,9 @@ static uint32_t svc_signal_to_address(uint64_t addr, uint32_t type, int32_t valu
         int32_t nv;
         if (count <= 0) nv = waiting > 0 ? value - 2 : value + 1;
         else nv = waiting == 0 ? value + 1 : (waiting <= count ? value - 1 : value);
+        while (cur == value && !arb_cas(addr, &cur, nv)) {}
         if (cur != value) r = R_INVALID_STATE;
-        else { __atomic_store_n(u32p(addr), (uint32_t)nv, __ATOMIC_SEQ_CST); arbiter_wake(addr, count); }
+        else arbiter_wake(addr, count);
     } else {
         r = R_INVALID_ENUM;
     }
