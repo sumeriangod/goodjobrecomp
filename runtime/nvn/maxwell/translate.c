@@ -23,7 +23,7 @@
 #include "shader.h"
 
 uint64_t maxwell_gmem_base, maxwell_gmem_size;
-bool maxwell_glsl_bda, maxwell_glsl_gmap_gfx;
+bool maxwell_glsl_bda, maxwell_glsl_gmap_gfx, maxwell_glsl_interlock;
 bool maxwell_msl_tex_swizzle;  // (shader.h TSWZ_BUFFER_INDEX)
 const uint8_t *maxwell_dbg_code;
 uint32_t maxwell_dbg_pc;
@@ -83,6 +83,7 @@ typedef struct {
     uint32_t gs_max_out, gs_topo;  // geometry (SPH): maximum output vertices, output topology (1 points, 6 lines, 7 triangles)
     uint32_t bl_key[32];     // bindless textures: (cbuf << 16) | offset of each one's handle (tex_slot_bindless)
     int nbl;
+    bool interlock;          // reads SR_ORDERING_TICKET: the body runs in a fragment shader interlock (S2R 0x0f)
 } Ctx;
 
 static uint64_t bits(uint64_t w, int lo, int n) { return (w >> lo) & ((n == 64) ? ~0ull : ((1ull << n) - 1)); }
@@ -1842,6 +1843,12 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         case 0x26: set_reg(c, d, "ctaid.y"); break;
         case 0x27: set_reg(c, d, "ctaid.z"); break;
         case 0x00: set_reg(c, d, "0u"); break;
+        case 0x0f:  // SR_ORDERING_TICKET: the game's own lock (a word at c[0][0x650], which the driver leaves 0 here, so
+            // nobody waits) orders overlapping fragments' read-modify-write of a tile's light list; a fragment shader
+            // interlock around the whole body gives that order (Spotlight Swim's searchlights lost tiles without it)
+            if (c->glsl && c->stage == STAGE_FRAGMENT && maxwell_glsl_interlock) c->interlock = true;
+            set_reg(c, d, "0u");
+            break;
         default: sprintf(t, "0u /* sr %#x */", sr); set_reg(c, d, t);
         }
     } else if (OPM(0x5c30000000000000ull, 0xfff8000000000000ull) || OPM(0x4c30000000000000ull, 0xfff8000000000000ull) ||
@@ -2350,8 +2357,10 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     if (c->fail) { free(body.buf); free(c->body.buf); free(c); return info; }
     int set = stage == STAGE_FRAGMENT ? 1 : stage == STAGE_GEOMETRY ? 2 : 0;
     Str s = {0};
-    sp(&s, "%s%s%s%s", glsl_prelude, maxwell_glsl_bda ? glsl_prelude_bda : "",
-       info->uses_bindless_array ? "#extension GL_EXT_nonuniform_qualifier : require\n" : "", glsl_prelude_defs);
+    sp(&s, "%s%s%s%s%s", glsl_prelude, maxwell_glsl_bda ? glsl_prelude_bda : "",
+       info->uses_bindless_array ? "#extension GL_EXT_nonuniform_qualifier : require\n" : "",
+       c->interlock ? "#extension GL_ARB_fragment_shader_interlock : require\nlayout(pixel_interlock_ordered) in;\n" : "",
+       glsl_prelude_defs);
     if (info->uses_bindless_array) {  // the pools' arrays (shader.h BINDLESS_*); BLS(handle): its 2D texture and sampler
         int bs = stage == STAGE_COMPUTE ? BINDLESS_SET_COMPUTE : BINDLESS_SET_GFX;
         sp(&s, "layout(set = %d, binding = 0) uniform texture2D bl_tex[];\n"
@@ -2479,6 +2488,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         sp(&s, "layout(local_size_x_id = 0, local_size_y_id = 1, local_size_z_id = 2) in;\n");
     }
     sp(&s, "void main() {\n");
+    if (c->interlock) sp(&s, "  beginInvocationInterlockARB();\n");  // (S2R SR_ORDERING_TICKET; ends after the body)
     if (stage == STAGE_GEOMETRY) {
         uint32_t used = c->in_attr_mask | c->out_attr_mask, vs_has = key ? key->vs_out_mask : 0;
         sp(&s, "  vso.pos = gl_in[0].gl_Position;\n");
@@ -2508,6 +2518,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     } else {
         sp(&s, "  do {\n%s  } while (false);\n", body.buf ? body.buf : "");
     }
+    if (c->interlock) sp(&s, "  endInvocationInterlockARB();\n");
     free(body.buf);
     if (stage == STAGE_VERTEX && key && key->vs_fn) {
         // (a geometry stage follows: it applies the clip-space epilogue to what it emits)

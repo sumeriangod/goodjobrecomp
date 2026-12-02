@@ -125,6 +125,9 @@ extern bool maxwell_glsl_bda;
 // set by the Vulkan backend when the device can't reach the heap at all (no host memory import: Android virtual
 // devices, many phones). Their stores go to the copy and are lost (without the import they were lost before too).
 extern bool maxwell_glsl_gmap_gfx;
+// GLSL: the device has fragment shader pixel interlock (set by the Vulkan backend): a fragment shader that reads
+// SR_ORDERING_TICKET runs its body inside it
+extern bool maxwell_glsl_interlock;
 // Debug: when translating the shader whose code starts at maxwell_dbg_code, output register
 // maxwell_dbg_reg as captured after the instruction at maxwell_dbg_pc (greyscale, all targets).
 extern const uint8_t *maxwell_dbg_code;

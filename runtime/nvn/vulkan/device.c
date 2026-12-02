@@ -156,7 +156,7 @@ static void create_device(void) {
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
     VkExtensionProperties *ep = calloc(ne, sizeof *ep);
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep);
-    const char *ext[8];
+    const char *ext[10];
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
@@ -174,6 +174,16 @@ static void create_device(void) {
     bool robust = getenv("LARECOMP_VK_ROBUST") && atoi(getenv("LARECOMP_VK_ROBUST")) != 0;
     bool rob2 = robust && has_ext(ep, ne, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
     if (rob2) ext[n_ext++] = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME;
+    // Fragment shader pixel interlock: the guest's ordered critical sections (translate.c S2R SR_ORDERING_TICKET: the
+    // tiled light lists, Spotlight Swim's searchlights). LARECOMP_VK_NO_INTERLOCK=1: off (those draws race, as before).
+    VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT have_il = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT};
+    if (has_ext(ep, ne, VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME) && !getenv("LARECOMP_VK_NO_INTERLOCK")) {
+        VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &have_il};
+        vkGetPhysicalDeviceFeatures2(g_vk.phys, &q);
+    }
+    bool interlock = have_il.fragmentShaderPixelInterlock;
+    if (interlock) ext[n_ext++] = VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME;
     free(ep);
 
     // features the backend relies on (all present on current desktop drivers)
@@ -265,6 +275,10 @@ static void create_device(void) {
                                                  .pNext = fault ? (void *)&ff : (void *)&f11};
     VkPhysicalDeviceFeatures2 f = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
                                    .pNext = rob2 ? (void *)&r2 : fault ? (void *)&ff : (void *)&f11};
+    VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT il = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT,
+        .fragmentShaderPixelInterlock = VK_TRUE, .pNext = f.pNext};
+    if (interlock) f.pNext = &il;
     if (robust)
         LOG("[vk] robust access: images %d, robustness2 buffers %d images %d null descriptors %d\n",
             (int)(have13.robustImageAccess != 0), (int)r2.robustBufferAccess2, (int)r2.robustImageAccess2,
@@ -298,6 +312,8 @@ static void create_device(void) {
     VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
     maxwell_glsl_bda = g_vk.bda;
     maxwell_glsl_gmap_gfx = no_gmem;
+    maxwell_glsl_interlock = interlock;
+    if (!interlock) LOG("[vk] no fragment shader interlock: ordered tile light lists may lose lights\n");
     LOG("[vk] shader global memory: %s\n", g_vk.bda ? "the heap through its device address" :
         no_gmem ? "per-draw copies of the storage buffers (no host memory import)" : "the heap as a storage buffer");
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
