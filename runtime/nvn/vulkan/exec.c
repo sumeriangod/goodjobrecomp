@@ -2128,6 +2128,8 @@ static void build_pipeline(void *arg) {
         static int n;
         if (n++ < 10) LOG("[vk] pipeline creation failed: %d\n", r);
     }
+    extern _Atomic uint32_t g_vk_pipelines_new;  // (device.c: the cache saved while the game runs)
+    if (r == VK_SUCCESS) atomic_fetch_add(&g_vk_pipelines_new, 1);
     atomic_fetch_add(&stat_compiles, 1);
     int v = r == VK_SUCCESS ? BUILD_READY : BUILD_FAILED;
     if (pp->async) build_finish(&pp->state, v);
@@ -3264,6 +3266,8 @@ static void build_compute(void *arg) {
     int dc = drv_begin(cp->p.code[0], 0);
     VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
     drv_end(dc);
+    extern _Atomic uint32_t g_vk_pipelines_new;
+    if (r == VK_SUCCESS) atomic_fetch_add(&g_vk_pipelines_new, 1);
     atomic_fetch_add(&stat_compiles, 1);
     prog_state(&cp->p, r == VK_SUCCESS ? BUILD_READY : BUILD_FAILED);
     if (r != VK_SUCCESS) LOG("[compute] pipeline failed: %d\n", r);

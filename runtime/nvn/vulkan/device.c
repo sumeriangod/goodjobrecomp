@@ -151,6 +151,8 @@ void vk_device_fault_report(void) {
             (unsigned long long)vend[i].vendorFaultData);
 }
 
+static void *pcache_saver(void *arg);
+
 static void create_device(void) {
     uint32_t ne = 0;
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
@@ -355,13 +357,20 @@ static void create_device(void) {
         VK_CHECK(vkCreatePipelineCache(g_vk.dev, &pc, NULL, &g_vk.pcache));
     }
     free(data);
+    pthread_t th;
+    if (pthread_create(&th, NULL, pcache_saver, NULL) == 0) pthread_detach(th);
 }
 
+static pthread_mutex_t pcache_lock = PTHREAD_MUTEX_INITIALIZER;
+_Atomic uint32_t g_vk_pipelines_new;  // pipelines made since the cache was last saved (counted in exec.c)
+
 void vk_pipeline_cache_save(void) {
+    pthread_mutex_lock(&pcache_lock);
+    atomic_store(&g_vk_pipelines_new, 0);  // (first: one made while the data is read is counted for the next save)
     size_t sz = 0;
-    if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, NULL) != VK_SUCCESS || !sz) return;
-    void *data = malloc(sz);
-    if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, data) == VK_SUCCESS) {
+    void *data = NULL;
+    if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, NULL) == VK_SUCCESS && sz && (data = malloc(sz)) &&
+        vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, data) == VK_SUCCESS) {
         mkdir("cache", 0755);
         FILE *f = fopen("cache/vk_pipelines.bin.tmp", "wb");
         if (f) {
@@ -371,6 +380,20 @@ void vk_pipeline_cache_save(void) {
         }
     }
     free(data);
+    pthread_mutex_unlock(&pcache_lock);
+}
+
+// The pipeline cache kept on disk while the game runs, not only at a clean exit: a crash or a closed window lost every
+// pipeline the driver had made (a player's board stuttered again, ~6 s per new pipeline). Saved once 16 new ones
+// wait, at most every 30 s (the cache is internally synchronized: saving beside pipeline creation is allowed).
+static void *pcache_saver(void *arg) {
+    (void)arg;
+    SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+    for (;;) {
+        SDL_Delay(30000);
+        if (atomic_load(&g_vk_pipelines_new) >= 16) vk_pipeline_cache_save();
+    }
+    return NULL;
 }
 
 // ================================================================== swapchain
