@@ -25,7 +25,12 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #define GUEST_LO     GUEST_ORIGIN
 #define GUEST_HI     (GUEST_ORIGIN + 0x320000000ull)
 #define MAX_MODULES  8                                             // (GAME_MODULES_X, runtime/gamelib.h)
-#define MODULE_BASE(i) (GUEST_ORIGIN + (uint64_t)(i) * 0x004000000ull)  // module i of the load order, 64 MB each
+// Module i of the load order at MODULE_BASE(i), MODULE_SLOT bytes each (Makefile MODULE_SLOT; MAX_MODULES of them fit
+// below NRO_BASE at 128 MB: Unity's main is 78 MB)
+#ifndef MODULE_SLOT
+#define MODULE_SLOT  0x008000000ull
+#endif
+#define MODULE_BASE(i) (GUEST_ORIGIN + (uint64_t)(i) * MODULE_SLOT)
 #define MAIN_BASE    MODULE_BASE(0)
 #define NRO_BASE     (GUEST_ORIGIN + 0x040000000ull)   // NROs (nn::ro): slot i at NRO_BASE + i * NRO_SLOT, as
 #define NRO_SLOT     0x0000400000ull                   // tools/gen_nros.py recompiles them (keep the two the same)

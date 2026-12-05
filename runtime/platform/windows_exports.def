@@ -8,3 +8,6 @@ rt_udf
 rt_ticks
 fnprof_hit
 g_fnprof DATA
+rt_setjmp_slot
+hle_rt_unwind_jumpto
+hle_longjmp

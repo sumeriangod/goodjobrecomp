@@ -8,6 +8,7 @@
 
 #include "gamelib.h"
 #include "hle.h"
+#include "kernel.h"
 
 typedef struct { const uint64_t *addrs; const GuestFn *fns; uint64_t count, lo, hi; } FnTable;
 static FnTable tables[MAX_MODULES + MAX_NROS];  // the NSOs' (ntables), then the NROs' by slot (nnros)
@@ -182,6 +183,8 @@ static GuestFn dispatch_slow(Cpu *c) {
 
 // Always tail-calls, so chains of indirect jumps don't grow the host stack.
 void rt_dispatch(Cpu *c) {
+    KThread *t = c->thread;  // (a thread IL2CPP's garbage collector paused parks here: kernel.c kernel_pause_point)
+    if (__builtin_expect(t && t->paused, 0)) kernel_pause_point(t);
     unsigned h = (unsigned)(c->pc >> 2) & (DCACHE - 1);
     GuestFn f = dcache[h].addr == c->pc ? dcache[h].fn : dispatch_slow(c);
     __attribute__((musttail)) return f(c);

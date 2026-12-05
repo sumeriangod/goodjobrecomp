@@ -15,11 +15,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/package_lib.sh
 EXE=${1:-build/smm2-app/smm2recomp}
-TITLE=$(sed -n 's/^GAME_TITLE *:= *//p' games/mps/game.mk)
+TITLE=$(sed -n 's/^GAME_TITLE *:= *//p' games/goodjob/game.mk)
 APP="build/$TITLE.app"
 DEPS=$PWD/build/deps
-ID=$(sed -n 's/^GAME_ID *:= *//p' games/mps/game.mk)
-BUNDLE_ID=$(sed -n 's/^GAME_BUNDLE_ID *:= *//p' games/mps/game.mk)
+ID=$(sed -n 's/^GAME_ID *:= *//p' games/goodjob/game.mk)
+BUNDLE_ID=$(sed -n 's/^GAME_BUNDLE_ID *:= *//p' games/goodjob/game.mk)
 VERSION=${RECOMP_VERSION:-$(git describe --tags --match 'v[0-9]*' 2>/dev/null || echo dev)}
 SHORT=$(echo "$VERSION" | sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p')  # (CFBundleShortVersionString: digits)
 SHORT=${SHORT:-0.0.0}

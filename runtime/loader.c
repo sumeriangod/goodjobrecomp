@@ -251,6 +251,9 @@ void loader_load(const char *exefs) {
         m->name = names[i];
         snprintf(path, sizeof path, "%s/%s", exefs, m->name);
         load_nso(m, path, MODULE_BASE(i));
+        if (m->size > MODULE_SLOT)  // (it would overlap the next module: Makefile MODULE_SLOT)
+            FATAL("module %s is %llx bytes, more than its %llx-byte slot\n", m->name, (unsigned long long)m->size,
+                  (unsigned long long)MODULE_SLOT);
     }
     for (int i = 0; i < g_nmodules; i++) relocate(&g_modules[i]);
 }

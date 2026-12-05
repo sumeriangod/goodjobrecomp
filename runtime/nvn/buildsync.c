@@ -250,10 +250,10 @@ void build_test_delay(void) {
 void prefetch_stats_log(void) {
     PrefetchStats *s = &g_prefetch;
     LOG("[shader] prefetch: scanned %llu draws / %llu submits (%.1f ms), started %llu programs + %llu pipelines ahead, "
-        "waits %llu (%.0f ms total, worst %.0f ms), unforeseen %llu\n",
+        "waits %llu (%.0f ms total, worst %.0f ms), unforeseen %llu, draws skipped while building %llu\n",
         (unsigned long long)s->draws, (unsigned long long)s->submits, s->scan_ns / 1e6, (unsigned long long)s->progs,
         (unsigned long long)s->pipes, (unsigned long long)s->waits, s->wait_ms, s->worst_ms,
-        (unsigned long long)s->unforeseen);
+        (unsigned long long)s->unforeseen, (unsigned long long)s->skips);
 }
 void prefetch_stats_tick(uint64_t presented) {
     static bool reg;

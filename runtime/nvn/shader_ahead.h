@@ -62,10 +62,14 @@ void shader_ahead_set_done(const AheadShader *s);       // (frees it)
 
 // What the backend's compile-ahead is doing, for the menu (Video > Shaders, GitHub #37): state 0 off / not started, 1
 // running, 2 the game's files done (only the programs it sets still go through); items: shaders and programs gone
-// through, compiled: sources compiled now (the rest were cached). The backend sets it, the menu reads it.
-typedef struct { int state, items, compiled; } AheadStatus;
+// through, compiled: sources compiled now (the rest were cached); permille: how far, 0-1000 (the scan's bytes). The
+// backend sets it, the menu reads it.
+typedef struct { int state, items, compiled, permille; } AheadStatus;
 void shader_ahead_status_set(int state, int items, int compiled);
 AheadStatus shader_ahead_status(void);
-// The player's "prepare at full speed" (settings: ahead_fast, from the next start): all CPU cores, and no waiting for
-// a quiet moment between the game's own builds.
+// The "Preparing shaders" screen (settings: shader_prepare "before"): up while the game's files are prepared at the
+// first start (or after an update), until done or the player picks "Play now". While it's up the compile-ahead runs
+// at full speed (shader_ahead_fast: all CPU cores, no waiting for a quiet moment between the game's own builds).
+void shader_ahead_panel_set(bool on);
+bool shader_ahead_panel(void);
 bool shader_ahead_fast(void);

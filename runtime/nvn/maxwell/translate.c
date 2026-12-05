@@ -483,12 +483,25 @@ static bool emit_half(Ctx *c, uint64_t w) {
         hstore(c, d, t, merge, sat);
         return true;
     }
-    // ---- HSETP2 / HSET2 (reg forms)
-    if ((op & 0xfff8) == 0x5d20 || (op & 0xfff8) == 0x5d18) {
-        bool setp = (op & 0xfff8) == 0x5d20;
+    // ---- HSETP2 / HSET2: reg 5d20 / 5d18, cbuf 7e8x / 7c8x, imm 7e0x / 7c0x (fields per Ryujinx's InstHsetp2* /
+    // InstHset2*: reg's comparison at 35 and HAND / BF at 49; cbuf's and imm's at 49 and 53; a cbuf B is one f32)
+    int hform = -1;  // 0 reg, 1 cbuf, 2 imm
+    bool setp = false;
+    if ((op & 0xfff8) == 0x5d20) hform = 0, setp = true;
+    else if ((op & 0xfff8) == 0x5d18) hform = 0;
+    else if ((op & 0xfe80) == 0x7e80) hform = 1, setp = true;
+    else if ((op & 0xfe80) == 0x7e00) hform = 2, setp = true;
+    else if ((op & 0xfe80) == 0x7c80) hform = 1;
+    else if ((op & 0xfe80) == 0x7c00) hform = 2;
+    if (hform >= 0) {
         const char *x = HS(R(a), (int)bits(w, 47, 2), bits(w, 43, 1), bits(w, 44, 1));
-        const char *y = HS(R((int)bits(w, 20, 8)), (int)bits(w, 28, 2), bits(w, 31, 1), bits(w, 30, 1));
-        int cop = (int)bits(w, 35, 4), bop = (int)bits(w, 45, 2);
+        const char *y;
+        if (hform == 0) y = HS(R((int)bits(w, 20, 8)), (int)bits(w, 28, 2), bits(w, 31, 1), bits(w, 30, 1));
+        else if (hform == 1) y = HS(cbuf_ref(c, (int)bits(w, 34, 5), bits(w, 20, 14) * 4, NULL, cb), 1, bits(w, 56, 1),
+                                    setp && bits(w, 54, 1));
+        else { sprintf(ib, "0x%08xu", himm(w)); y = HS(ib, 0, false, false); }
+        int cop = (int)(hform ? bits(w, 49, 4) : bits(w, 35, 4)), bop = (int)bits(w, 45, 2);
+        bool flag49 = hform ? bits(w, 53, 1) : bits(w, 49, 1);  // (HSETP2's HAND, HSET2's BF)
         const char *pp = P((int)bits(w, 39, 3), bits(w, 42, 1));
         char lx[512], ly[512];
         sp(&c->body, "    { float2 hx_ = %s, hy_ = %s; bool pp = %s;\n", x, y, pp);
@@ -497,12 +510,11 @@ static bool emit_half(Ctx *c, uint64_t w) {
         sp(&c->body, "      bool l = %s, h = %s;\n", lx, ly);
         if (setp) {
             int pa = (int)bits(w, 3, 3), pb = (int)bits(w, 0, 3);
-            bool hand = bits(w, 49, 1);
-            if (hand) sp(&c->body, "      l = l && h; h = !l;\n");
+            if (flag49) sp(&c->body, "      l = l && h; h = !l;\n");  // (HAND)
             if (pa != PT) { c->pred_used[pa] = 1; sp(&c->body, "      p%d = l %s pp;\n", pa, bool_op(bop)); }
             if (pb != PT) { c->pred_used[pb] = 1; sp(&c->body, "      p%d = h %s pp;\n", pb, bool_op(bop)); }
         } else {
-            bool bf = bits(w, 49, 1);
+            bool bf = flag49;
             if (d != RZ) {
                 c->reg_used[d] = 1;
                 sp(&c->body, "      l = l %s pp; h = h %s pp;\n", bool_op(bop), bool_op(bop));
@@ -1671,6 +1683,31 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
     } else if (OPM(0x1400000000000000ull, 0xfc00000000000000ull)) {  // ISCADD32I
         sprintf(t, "((%s << %du) + 0x%08xu)", R(a), (int)bits(w, 53, 5), (uint32_t)bits(w, 20, 32));
         set_reg(c, d, t);
+    } else if (OPM(0x5bd0000000000000ull, 0xfff8000000000000ull) || OPM(0x4bd0000000000000ull, 0xfff8000000000000ull) ||
+               OPM(0x36d0000000000000ull, 0xfef8000000000000ull)) {
+        // LEA: d = (a << s, negated with .NEG) + b, with .CC / .X carries for 64-bit address math (fields per Ryujinx's
+        // InstLeaR / InstLeaC / InstLeaI: s at 39, NEG 45, X 46, CC 47)
+        bool nega = bits(w, 45, 1), x = bits(w, 46, 1), wcc = bits(w, 47, 1);
+        if (x || wcc) c->uses_cc = true;
+        sp(&c->body, "    { uint la_ = (%s%s) << %du; ulong sum = ulong(la_) + ulong(%s)%s;%s\n", nega ? "0u - " : "", R(a),
+           (int)bits(w, 39, 5), B(false), x ? " + ulong(cc)" : "", wcc ? " cc = uint(sum >> 32) & 1u;" : "");
+        if (d != RZ) { c->reg_used[d] = 1; sp(&c->body, "      r%d = uint(sum);\n", d); }
+        sp(&c->body, "    }\n");
+    } else if (OPM(0x5bd8000000000000ull, 0xfff8000000000000ull) || OPM(0x1800000000000000ull, 0xfc00000000000000ull)) {
+        // LEA.HI: the high word of (c:a << s, negated as 64 bits with .NEG) + b (+ the carry with .X): the other half of
+        // a LEA.CC's 64-bit address (Ryujinx's InstLeaHiR: s at 28, NEG 37, X 38; InstLeaHiC: s at 51, NEG 56, X 57)
+        bool cform = (w >> 58) == 0x6;
+        int s = (int)(cform ? bits(w, 51, 5) : bits(w, 28, 5));
+        bool nega = cform ? bits(w, 56, 1) : bits(w, 37, 1), x = cform ? bits(w, 57, 1) : bits(w, 38, 1), wcc = bits(w, 47, 1);
+        char cbl[256];
+        const char *bv = cform ? cbuf_ref(c, (int)bits(w, 34, 5), bits(w, 20, 14) * 4, NULL, cbl) : R((int)bits(w, 20, 8));
+        if (x || wcc) c->uses_cc = true;
+        sp(&c->body, "    { ulong lv_ = ((ulong(%s) << 32) | ulong(%s)) << %du;%s\n", R((int)bits(w, 39, 8)), R(a), s,
+           nega ? " lv_ = ~lv_ + ulong(1u);" : "");
+        sp(&c->body, "      ulong sum = (lv_ >> 32) + ulong(%s)%s;%s\n", bv, x ? " + ulong(cc)" : "",
+           wcc ? " cc = uint(sum >> 32) & 1u;" : "");
+        if (d != RZ) { c->reg_used[d] = 1; sp(&c->body, "      r%d = uint(sum);\n", d); }
+        sp(&c->body, "    }\n");
     } else if (OPM(0x5b60000000000000ull, 0xfff0000000000000ull) || OPM(0x4b60000000000000ull, 0xfff0000000000000ull) ||
                OPM(0x3660000000000000ull, 0xfef0000000000000ull)) {  // ISETP
         char cmp[512];

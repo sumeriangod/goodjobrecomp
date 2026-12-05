@@ -780,8 +780,13 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 
 // ------------------------------------------------------------------ drawing
 static ImFont *g_font, *g_font_big, *g_font_title;
-static const ImVec4 GOLD(0.93f, 0.76f, 0.33f, 1), DIM(0.62f, 0.64f, 0.58f, 1), GOOD(0.45f, 0.85f, 0.55f, 1),
-    WARN(0.98f, 0.75f, 0.35f, 1), BAD(1.0f, 0.45f, 0.40f, 1);
+// Good Job!'s colours: the light blue page of its loading screen (66, 166, 220) with its dark bar, dark cards, white
+// text on the page (as its logo) and the blue again for the accents and the Play button
+static const ImVec4 ACCENT(0.259f, 0.651f, 0.863f, 1), DIM(0.66f, 0.66f, 0.64f, 1), GOOD(0.45f, 0.85f, 0.55f, 1),
+    WARN(1.0f, 0.70f, 0.30f, 1), BAD(1.0f, 0.45f, 0.40f, 1);
+static const ImVec4 INK(1, 1, 1, 1), INK_DIM(1, 1, 1, 0.85f);  // (text on the blue page, and on the Play button)
+static const ImU32 PAGE_TOP = IM_COL32(66, 166, 220, 255), PAGE_BOTTOM = IM_COL32(56, 152, 208, 255),
+                   BAR = IM_COL32(28, 28, 30, 255);
 
 static void style_init(void) {
     ImGuiStyle &s = ImGui::GetStyle();
@@ -790,22 +795,21 @@ static void style_init(void) {
     s.WindowPadding = ImVec2(28, 22), s.FramePadding = ImVec2(14, 8), s.ItemSpacing = ImVec2(12, 10);
     s.WindowBorderSize = 0, s.ChildBorderSize = 0, s.ScrollbarSize = 16;
     ImVec4 *c = s.Colors;
-    ImVec4 green(0.15f, 0.36f, 0.25f, 1);
     c[ImGuiCol_WindowBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_ChildBg] = ImVec4(0.07f, 0.11f, 0.10f, 0.92f);
-    c[ImGuiCol_PopupBg] = ImVec4(0.07f, 0.10f, 0.09f, 0.98f);
-    c[ImGuiCol_Text] = ImVec4(0.96f, 0.94f, 0.88f, 1);
+    c[ImGuiCol_ChildBg] = ImVec4(0.15f, 0.15f, 0.16f, 0.97f);
+    c[ImGuiCol_PopupBg] = ImVec4(0.13f, 0.13f, 0.14f, 0.99f);
+    c[ImGuiCol_Text] = ImVec4(0.97f, 0.96f, 0.93f, 1);
     c[ImGuiCol_TextDisabled] = DIM;
-    c[ImGuiCol_FrameBg] = ImVec4(0.13f, 0.19f, 0.16f, 1);
-    c[ImGuiCol_FrameBgHovered] = green;
-    c[ImGuiCol_FrameBgActive] = ImVec4(0.19f, 0.45f, 0.31f, 1);
-    c[ImGuiCol_Button] = ImVec4(0.16f, 0.26f, 0.21f, 1);
-    c[ImGuiCol_ButtonHovered] = ImVec4(0.21f, 0.42f, 0.30f, 1);
-    c[ImGuiCol_ButtonActive] = ImVec4(0.24f, 0.52f, 0.36f, 1);
-    c[ImGuiCol_CheckMark] = GOLD;
-    c[ImGuiCol_NavCursor] = GOLD;
-    c[ImGuiCol_PlotHistogram] = ImVec4(0.30f, 0.70f, 0.45f, 1);
-    c[ImGuiCol_Separator] = ImVec4(0.30f, 0.36f, 0.30f, 1);
+    c[ImGuiCol_FrameBg] = ImVec4(0.22f, 0.22f, 0.23f, 1);
+    c[ImGuiCol_FrameBgHovered] = ImVec4(0.29f, 0.29f, 0.30f, 1);
+    c[ImGuiCol_FrameBgActive] = ImVec4(0.35f, 0.33f, 0.27f, 1);
+    c[ImGuiCol_Button] = ImVec4(0.25f, 0.25f, 0.26f, 1);
+    c[ImGuiCol_ButtonHovered] = ImVec4(0.33f, 0.33f, 0.34f, 1);
+    c[ImGuiCol_ButtonActive] = ImVec4(0.42f, 0.39f, 0.30f, 1);
+    c[ImGuiCol_CheckMark] = ACCENT;
+    c[ImGuiCol_NavCursor] = ACCENT;
+    c[ImGuiCol_PlotHistogram] = ACCENT;
+    c[ImGuiCol_Separator] = ImVec4(0.34f, 0.34f, 0.35f, 1);
 }
 
 static void wrapped(const ImVec4 &col, const char *fmt, ...) {
@@ -860,7 +864,7 @@ static void card_begin(const char *id, const char *num, const char *title, float
                       ImGuiWindowFlags_NavFlattened);
     ImGui::PushFont(g_font_big);
     if (*num) {
-        ImGui::TextColored(GOLD, "%s", num);
+        ImGui::TextColored(ACCENT, "%s", num);
         ImGui::SameLine();
     }
     ImGui::TextUnformatted(title);
@@ -870,10 +874,10 @@ static void card_begin(const char *id, const char *num, const char *title, float
 
 static bool big_button(const char *label, bool enabled, float w, float h) {
     ImGui::BeginDisabled(!enabled);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.80f, 0.55f, 0.12f, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.92f, 0.66f, 0.20f, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.98f, 0.74f, 0.28f, 1));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.07f, 0.02f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Button, ACCENT);  // (on the footer's dark bar)
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.36f, 0.72f, 0.91f, 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.47f, 0.79f, 0.95f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Text, INK);
     ImGui::PushFont(g_font_big);
     bool r = ImGui::Button(label, ImVec2(w, h));
     ImGui::PopFont();
@@ -953,7 +957,7 @@ static void ios_card(bool ready, float s) {
     if (job == 1) {
         char pct[32];
         snprintf(pct, sizeof pct, "%.0f%%", g_ios_frac * 100);
-        ImGui::TextColored(GOLD, "%s...", step.c_str());
+        ImGui::TextColored(ACCENT, "%s...", step.c_str());
         ImGui::ProgressBar(g_ios_frac, ImVec2(-1, 30 * s), pct);
         bool cancel = ImGui::Button("Cancel");
         if (test && !strncmp(test, "cancel:", 7) && SDL_GetTicks() / 1000.0 - test_started > atof(test + 7)) cancel = true;
@@ -1072,6 +1076,11 @@ extern "C" void launcher_run(const char *root) {
     float style_scale = -1;
 
     bool ready_at_start = !launcher_needed(root, false);  // (back here from the game: everything is there)
+    // Only the game code is out of date (an update changed what it is built from, as 0.2.4 did): the files and fonts are
+    // set up, and a player who set up through another launcher has no paths here to choose - rebuild it right away,
+    // then the game starts by itself
+    bool code_only = !ready_at_start && game_files_ok(root) && fonts_ok() && !gamelib_present(root);
+    if (code_only) LOG("[launcher] the game code is out of date: rebuilding it\n");
     bool play = false, quit = false;
     int frame = 0, shot_n = 0, last_shot_key = -1;
     double last_shot_t = 0;
@@ -1158,9 +1167,10 @@ extern "C" void launcher_run(const char *root) {
                 ImGui::GetStyle().ScaleAllSizes(s);
                 style_scale = s;
             }
-            ImGui::GetBackgroundDrawList()->AddRectFilledMultiColor(ImVec2(0, 0), ds, IM_COL32(16, 36, 34, 255),
-                                                                    IM_COL32(30, 62, 52, 255), IM_COL32(10, 18, 22, 255),
-                                                                    IM_COL32(8, 12, 16, 255));
+            float footer = 104 * s;  // (the footer's height: its dark bar, the button and the notices on it)
+            ImGui::GetBackgroundDrawList()->AddRectFilledMultiColor(ImVec2(0, 0), ds, PAGE_TOP, PAGE_TOP, PAGE_BOTTOM,
+                                                                    PAGE_BOTTOM);
+            ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, ds.y - footer - 12 * s), ds, BAR);
             ImGui::SetNextWindowPos(ImVec2(0, 0));
             ImGui::SetNextWindowSize(ds);
             ImGui::Begin("##launcher", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
@@ -1171,24 +1181,23 @@ extern "C" void launcher_run(const char *root) {
             ImGui::SetCursorPosX(x0);
             ImGui::BeginGroup();
             ImGui::PushFont(g_font_title);
-            ImGui::TextColored(GOLD, GAME_TITLE);
+            ImGui::TextColored(INK, GAME_TITLE);
             ImGui::PopFont();
             ImGui::SameLine();
             ImGui::SetCursorPosX(x0 + contentw - ImGui::CalcTextSize(RECOMP_VERSION).x);
-            ImGui::TextDisabled(RECOMP_VERSION);
+            ImGui::TextColored(INK_DIM, RECOMP_VERSION);
             ImGui::PushTextWrapPos(x0 + contentw);
-            ImGui::TextDisabled("%s", launcher_game()->about);
+            ImGui::TextColored(INK_DIM, "%s", launcher_game()->about);
             ImGui::PopTextWrapPos();
             ImGui::EndGroup();
             ImGui::Spacing();
 
-            float footer = 104 * s;
             ImGui::SetCursorPosX(x0);
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
             ImGui::BeginChild("##body", ImVec2(contentw, ImGui::GetContentRegionAvail().y - footer), ImGuiChildFlags_None,
                               ImGuiWindowFlags_NavFlattened);
             ImGui::PopStyleColor();
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07f, 0.11f, 0.10f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyle().Colors[ImGuiCol_ChildBg]);
             int job = g_job;
             std::vector<Check> gchecks;
             for (auto &g : g_cfg.game) gchecks.push_back(cached_check('g', g, check_game_source));
@@ -1283,7 +1292,7 @@ extern "C" void launcher_run(const char *root) {
                 for (int i = 0; i < 3; i++) {
                     const Step &st = g_steps[i];
                     static const char *const mark[] = {"  ", "..", "OK", "OK", "X "};
-                    ImVec4 col = st.state == FAILED ? BAD : st.state == RUNNING ? GOLD : st.state == PENDING ? DIM : GOOD;
+                    ImVec4 col = st.state == FAILED ? BAD : st.state == RUNNING ? ACCENT : st.state == PENDING ? DIM : GOOD;
                     ImGui::PushStyleColor(ImGuiCol_Text, col);
                     ImGui::Text("%s  %d. %s", mark[st.state], i + 1, st.name);
                     ImGui::PopStyleColor();
@@ -1328,6 +1337,7 @@ extern "C" void launcher_run(const char *root) {
 #endif
                 bool go = big_button(label, (can_start || files_ready) && !ios_busy, 320 * s, bh);
                 if (autof && frame == 45 && (can_start || files_ready) && !ios_busy) go = true;  // (test: as if pressed)
+                if (code_only && frame == 2 && !ios_busy) go = true;  // (once: a failure stays on its page)
                 if (go) {
                     config_save();
                     g_cancel = false;
@@ -1355,7 +1365,7 @@ extern "C" void launcher_run(const char *root) {
                 const char *tag = launcher_update_tag();
                 if (tag) {
                     ImGui::SameLine(0, 24 * s);
-                    ImGui::TextColored(GOLD, "Version %s is out.", tag);
+                    ImGui::TextColored(ACCENT, "Version %s is out.", tag);
                     ImGui::SameLine();
                     if (ImGui::SmallButton("Open the download page")) SDL_OpenURL(launcher_game()->releases_page);
                 }

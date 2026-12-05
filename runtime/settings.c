@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>  // (host_language)
+#endif
 
 #include "hle.h"
 #include "input_bind.h"
@@ -35,36 +38,53 @@ Settings g_settings = {
 
 const char *const g_theme_names[N_THEMES] = {"Default", "NES"};
 
-// The game's own text languages: its RomFS carries these per region (regionUS/USen|USes|USfr, regionEU/EUen|EUes|...,
-// regionJP/JPja, regionKR/KRkr, regionTW/TWch, regionCN/CNch), and the game picks one from the system language it
-// reads back (runtime/services/am.c), exactly as it does on the console. Codes as the Switch reports them.
-// (MPS: as its system voices, romfs Archive/sound~subarc_sysvoi_*. Not en-GB: the game plays it as en-US, voices too)
+// The game's own text languages: Good Job! carries these per region (romfs Data/StreamingAssets/Localization:
+// US/USen|USes|USfr, EU/EUen|EUde|EUes|EUfr|EUit|EUnl, JP/JPja, KR/KRko, CN/CNzh, TW/TWzh), and the game picks one from
+// the system language it reads back (nn::oe::GetDesiredLanguage, runtime/services/am.c), as it does on the console.
+// Codes as the Switch reports them. (No Portuguese or Russian: the game has neither)
 const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "es", "es-419", "fr", "fr-CA", "de", "it",
-                                                   "nl", "pt-BR", "ru", "ko", "zh-CN", "zh-TW"};
+                                                   "nl", "ko", "zh-CN", "zh-TW"};
 const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English", "Spanish (Spain)",
                                                    "Spanish (Latin America)", "French (France)", "French (Canada)",
-                                                   "German", "Italian", "Dutch", "Portuguese (Brazil)", "Russian",
-                                                   "Korean", "Chinese (Simplified)", "Chinese (Traditional)"};
+                                                   "German", "Italian", "Dutch", "Korean", "Chinese (Simplified)",
+                                                   "Chinese (Traditional)"};
 
-// LANG_AUTO: the host's own language (LANG=es_ES.UTF-8 -> es), en-US when it is none of the game's. Linux only:
-// macOS / Windows apps get no locale variables from the system, so Auto is English there (pick one in settings).
-static const char *host_language(void) {
-#ifndef __linux__
+// A locale name ("it-IT", "es_MX.UTF-8", "zh-Hant-TW") as one of the game's languages; en-US when it is none of them
+static const char *language_of_locale(const char *e) {
+    char l[8] = {0};
+    size_t n = 0;
+    for (const char *p = e; *p && *p != '.' && *p != '@' && *p != '_' && *p != '-' && n < sizeof l - 1; p++) l[n++] = *p;
+    const char *region = e[n] == '_' || e[n] == '-' ? e + n + 1 : "";
+    static const char *const same[] = {"ja", "ko", "nl", "de", "it"};
+    for (size_t i = 0; i < sizeof same / sizeof *same; i++)
+        if (!strcmp(l, same[i])) return same[i];
+    if (!strcmp(l, "fr")) return !strncmp(region, "CA", 2) ? "fr-CA" : "fr";
+    if (!strcmp(l, "es")) return !*region || !strncmp(region, "ES", 2) ? "es" : "es-419";  // (Mexico, the Americas...)
+    if (!strcmp(l, "zh"))  // (Taiwan, Hong Kong, Macau or the traditional script: traditional)
+        return !strncmp(region, "TW", 2) || !strncmp(region, "HK", 2) || !strncmp(region, "MO", 2) ||
+               !strncmp(region, "Hant", 4) ? "zh-TW" : "zh-CN";
     return "en-US";
-#endif
+}
+
+// LANG_AUTO: the host's own language. Windows: the display language the player chose (GetUserDefaultUILanguage);
+// Linux: LANG and the like (es_ES.UTF-8 -> es). macOS apps get no locale variables from the system: English there.
+static const char *host_language(void) {
+#if defined(_WIN32)
+    wchar_t w[LOCALE_NAME_MAX_LENGTH];
+    char e[LOCALE_NAME_MAX_LENGTH];
+    if (!LCIDToLocaleName(MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT), w, LOCALE_NAME_MAX_LENGTH, 0) ||
+        !WideCharToMultiByte(CP_UTF8, 0, w, -1, e, sizeof e, NULL, NULL))
+        return "en-US";
+    return language_of_locale(e);
+#elif defined(__linux__)
     const char *e = getenv("LC_ALL");
     if (!e || !*e) e = getenv("LC_MESSAGES");
     if (!e || !*e) e = getenv("LANG");
     if (!e || !*e || !strcmp(e, "C") || !strcmp(e, "POSIX")) return "en-US";
-    char l[8] = {0};
-    size_t n = 0;
-    for (const char *p = e; *p && *p != '.' && *p != '@' && *p != '_' && n < sizeof l - 1; p++) l[n++] = *p;
-    static const struct { const char *loc, *code; } map[] = {{"ja", "ja"}, {"ko", "ko"}, {"ru", "ru"}, {"nl", "nl"},
-                                                             {"de", "de"}, {"it", "it"}, {"fr", "fr"}, {"es", "es"}};
-    for (size_t i = 0; i < sizeof map / sizeof *map; i++)
-        if (!strcmp(l, map[i].loc)) return map[i].code;
-    if (!strcmp(l, "zh")) return e[n] == '_' && e[n + 1] == 'T' ? "zh-TW" : "zh-CN";  // (TW / HK: traditional)
+    return language_of_locale(e);
+#else
     return "en-US";
+#endif
 }
 
 const char *settings_language(void) {
@@ -105,7 +125,7 @@ void settings_load(void) {
         else if (!strcmp(key, "skip_intro")) g_settings.skip_intro = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
         else if (!strcmp(key, "show_memory")) g_settings.show_memory = atoi(val) != 0;
-        else if (!strcmp(key, "ahead_fast")) g_settings.ahead_fast = atoi(val) != 0;
+        else if (!strcmp(key, "shader_prepare")) g_settings.shader_prepare = !strcmp(val, "while") ? SHADER_PREP_WHILE : SHADER_PREP_BEFORE;
         else if (!strcmp(key, "theme")) {  // (a name from g_theme_names; anything else: the default)
             g_settings.theme = THEME_DEFAULT;
             for (int i = 0; i < N_THEMES; i++)
@@ -120,6 +140,7 @@ void settings_load(void) {
         else if (!strcmp(key, "upscaler")) g_settings.upscaler = !strcmp(val, "bilinear") ? UPSCALE_BILINEAR : UPSCALE_SHARP;  // (metalfx / fsr1: this OS's)
         else if (!strcmp(key, "frame_gen"))
             g_settings.frame_gen = !strcmp(val, "120") ? FRAMEGEN_120 : !strcmp(val, "replay") ? FRAMEGEN_REPLAY : FRAMEGEN_OFF;
+        else if (!strcmp(key, "frame_rate")) g_settings.frame_rate = !strcmp(val, "60");
         else if (!strcmp(key, "antialias")) g_settings.antialias = !strcmp(val, "off") ? AA_OFF : AA_SMAA;  // ("fxaa": SMAA now)
         else if (!strcmp(key, "inv_keys")) g_settings.inv_keys = atoi(val) != 0;
         else if (!strcmp(key, "dpad_move")) g_settings.dpad_move = atoi(val) != 0;
@@ -185,10 +206,11 @@ void settings_save(void) {
     fprintf(f, "skip_intro = %d\n", g_settings.skip_intro);
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
     fprintf(f, "show_memory = %d\n", g_settings.show_memory);
-    fprintf(f, "ahead_fast = %d\n", g_settings.ahead_fast);
+    fprintf(f, "shader_prepare = %s\n", g_settings.shader_prepare == SHADER_PREP_WHILE ? "while" : "before");
     fprintf(f, "theme = %s\n", g_theme_names[g_settings.theme >= 0 && g_settings.theme < N_THEMES ? g_settings.theme : THEME_DEFAULT]);
     fprintf(f, "upscaler = %s\n", g_settings.upscaler == UPSCALE_METALFX ? "metalfx" : g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" : "bilinear");
     fprintf(f, "frame_gen = %s\n", g_settings.frame_gen == FRAMEGEN_120 ? "120" : g_settings.frame_gen == FRAMEGEN_REPLAY ? "replay" : "off");
+    fprintf(f, "frame_rate = %s\n", g_settings.frame_rate ? "60" : "game");
     fprintf(f, "antialias = %s\n", g_settings.antialias == AA_SMAA ? "smaa" : "off");
     if (g_settings.res_mode == RES_DYNAMIC) fprintf(f, "resolution = dynamic\n");
     else if (g_settings.res_mode == RES_Q75) fprintf(f, "resolution = 75%%\n");
@@ -226,4 +248,5 @@ void settings_save(void) {
     fclose(f);
 }
 
-bool settings_ahead_fast(void) { return g_settings.ahead_fast; }  // (nvn/shader_ahead.c: C callers without the struct)
+int g_frame_rate_boot = -1;
+bool settings_shader_prepare_before(void) { return g_settings.shader_prepare == SHADER_PREP_BEFORE; }  // (nvn/vulkan/ahead.c)

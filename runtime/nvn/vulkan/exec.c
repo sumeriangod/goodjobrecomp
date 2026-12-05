@@ -814,6 +814,7 @@ static void st_defaults(void) {
     for (int i = 0; i < 8; i++) { st.blend[i][1] = 2; st.blend[i][2] = 1; st.blend[i][3] = 2; st.blend[i][4] = 1; st.blend[i][5] = 1; st.blend[i][6] = 1; }
 }
 
+static void bindless_init(void);
 void vk_exec_init(void) {
     { const char *m = getenv("LARECOMP_AHEAD"); shader_ahead_set_enable(!m || strcmp(m, "0")); }  // (shader_ahead.h)
     prof = getenv("LARECOMP_VK_PROF") != NULL;
@@ -823,6 +824,11 @@ void vk_exec_init(void) {
         if (vkCreateQueryPool(g_vk.dev, &qi, NULL, &prof_qp) != VK_SUCCESS) prof_qp = VK_NULL_HANDLE;
     }
     st_defaults();
+    // The bindless arrays now, before the game thread and the build workers start: made by the first program that
+    // needed them, on a worker, they raced the game thread - the worker recorded into the game thread's upload command
+    // buffer (a crash in the driver) and other workers took the arrays half made (a crash reading them) - at the title
+    // screen, once in a few runs (2026-12-04; more often once draws stopped waiting for their programs)
+    if (g_vk.bindless) bindless_init();
 }
 
 void renderer_texture_scale(NvnTexture *t, float *sx, float *sy);
@@ -887,6 +893,44 @@ static inline bool ss_need(uint32_t bit, bool same) {
 static NvnTexture *g_pass_color[8];  // the current pass's colour targets (debug pass images)
 static int g_pass_ncolor;
 static NvnTexture *g_pass_depth;  // (its depth target, for the probe)
+
+// A draw whose shader or pipeline is still compiling is skipped instead of waited for when every target of its pass
+// was also drawn in the previous frame: the next frames draw it again, so it shows a few frames late instead of the
+// game stopping (pipelines took up to 0.75 s each in a GTX 1650 player's log, 2026-12-04). A target drawn for the
+// first time, or only now and then (a capture, a light probe), still waits. The rule is SuperstarsRecomp's (MIT),
+// which took it from the Zelda TotK PC recomp. LARECOMP_SHADER_WAIT=1: always wait, as before 0.2.4.
+static bool pass_recent;  // (the begun pass's targets, checked before it marked them)
+static bool tex_recent(const NvnTexture *t, uint64_t f) {  // (f: this frame's renderer_present_count() + 1)
+    const TexBackend *b = t ? t->backend : NULL;
+    uint64_t p = f - 1;
+    return b && p && (b->drawn_frame == p || (b->drawn_frame == f && b->drawn_prev == p));
+}
+static bool targets_recent(void) {  // st.rt's targets, before a pass marks them
+    uint64_t f = renderer_present_count() + 1;
+    int n = 0;
+    for (int i = 0; i < st.rt.ncolor; i++) {
+        if (!st.rt.color[i]) continue;
+        if (!tex_recent(st.rt.color[i], f)) return false;
+        n++;
+    }
+    if (st.rt.depth) {
+        if (!tex_recent(st.rt.depth, f)) return false;
+        n++;
+    }
+    return n > 0;
+}
+static void tex_mark_drawn(NvnTexture *t, uint64_t f) {
+    TexBackend *b = t ? t->backend : NULL;
+    if (!b || b->drawn_frame == f) return;
+    b->drawn_prev = b->drawn_frame;
+    b->drawn_frame = f;
+}
+static bool may_skip_build(void) {
+    static int wait = -1;
+    if (wait < 0) wait = getenv("LARECOMP_SHADER_WAIT") != NULL;
+    if (wait || shader_mode() != SHADERS_PREFETCH) return false;
+    return in_pass && !st.rt_dirty ? pass_recent : targets_recent();
+}
 static void vk_end_pass_at(int line);
 void vk_end_pass(void) { vk_end_pass_at(0); }
 // LARECOMP_DEBUG_PROBE_LAZY=1 (with the probe): the texels are copied without a flush at each pass end and logged
@@ -1161,6 +1205,7 @@ static void begin_pass(void) {
     g_pass_ncolor = st.rt.ncolor;
     memcpy(g_pass_color, st.rt.color, sizeof g_pass_color);
     g_pass_depth = st.rt.depth;
+    pass_recent = targets_recent();
     for (int i = 0; i < st.rt.ncolor; i++) {
         NvnTexture *t = st.rt.color[i];
         ca[i] = (VkRenderingAttachmentInfo){.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -1223,6 +1268,11 @@ static void begin_pass(void) {
         }
     }
     if (!w) { pass_sx = pass_sy = 1; minw = minh = 16; }
+    {
+        uint64_t f = renderer_present_count() + 1;  // (after vk_view made their images)
+        for (int i = 0; i < st.rt.ncolor; i++) tex_mark_drawn(st.rt.color[i], f);
+        tex_mark_drawn(st.rt.depth, f);
+    }
     pass_w = minw; pass_h = minh;
     pass_real_depth = has_d; pass_real_stencil = has_s;
     if (!has_d && !has_s && dummy_depth_on()) {
@@ -1843,10 +1893,12 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
 }
 
 // A program draws can use now: in prefetch mode after waiting for it - its translation, then its compile (running
-// either here while it's still queued); sync mode built it inline, skip mode doesn't wait
+// either here while it's still queued) - unless the draw may be skipped meanwhile (may_skip_build); sync mode built it
+// inline, skip mode doesn't wait
 static bool prog_ready(Prog *p) {
     if (!p) return false;
     if (shader_mode() == SHADERS_PREFETCH && atomic_load(&p->state) == BUILD_PENDING) {
+        if (may_skip_build()) return g_prefetch.skips++, false;
         job_run_or_wait(g_tq, &p->tjob);
         if (atomic_load(&p->state) == BUILD_PENDING) job_run_or_wait(g_wq, &p->cjob);  // (queued by the translation)
     }
@@ -3645,6 +3697,7 @@ static void draw_(CmdRec *r, bool indexed) {
         pipe_tab[pslot].pipe = pp;
     }
     if (shader_mode() == SHADERS_PREFETCH && atomic_load(&pp->state) == BUILD_PENDING) {
+        if (may_skip_build()) { g_prefetch.skips++; SKIP_DRAW(); }  // (a worker builds it meanwhile)
         while (atomic_load(&pp->job.state) == JOB_IDLE) sched_yield();  // (put in the table just before it's queued)
         job_run_or_wait(g_wq, &pp->job);
     }

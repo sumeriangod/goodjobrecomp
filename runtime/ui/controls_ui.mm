@@ -140,7 +140,7 @@ extern "C" void controls_bindings_draw(float scale) {
         else if (kind == 4) snprintf(msg, sizeof msg, "Nothing pressed: %s unchanged.", bind_input_name(rslot));
         if (kind == 1 || kind == 2 || kind == 5 || kind == 6) settings_save();
     }
-    if (msg[0]) ImGui::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1), "%s", msg);
+    if (msg[0]) ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", msg);  // (the theme's accent)
 
     // players 2-4: the controller alone (the keyboard is player 1's), and nothing to select without a controller
     ImGui::BeginDisabled(player > 1 && !connected);

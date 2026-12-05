@@ -76,11 +76,15 @@ typedef struct {
     HashSet seen;
     AheadScanStats *st;
     bool halted, in_prefer;
+    bool by_offset;  // (shaders.nvn: its own offset is the progress)
     int rank;
     const char *root;
     FileList *files;  // (the files not scanned yet: a file the game reads is scanned in between, scan_preferred)
 } Scan;
 static void scan_preferred(Scan *s);
+
+// How far the scan is (AheadStatus.permille): bytes of the listed files gone through, of all of them
+static _Atomic long long sc_done, sc_total;
 
 // ---- decompression
 static uint8_t *yaz0(const uint8_t *d, size_t n, size_t *out_n) {
@@ -190,10 +194,29 @@ static void scan_shaders(Scan *s, const uint8_t *d, size_t n, const char *name) 
     for (size_t o = 0; o + 0x88 <= n && !s->halted; o += 0x100) {
         int st = blob_stage(d + o, n - o);
         if (st < 0) continue;
+        if (s->by_offset) sc_done = (long long)o;
         if (prev != (size_t)-1) emit_shader(s, d + prev, o - prev, prev_stage, name);
         prev = o, prev_stage = st;
     }
     if (prev != (size_t)-1 && !s->halted) emit_shader(s, d + prev, n - prev, prev_stage, name);
+}
+
+// A pack of shaders setup took out of the game's files (games/<game>/unity_shaders.py: "NVNSHPK1", u32 count, u32 0;
+// per shader a u32 code length, 12 zero bytes, its code, padded to 16 bytes): each one bounded by its length, as
+// nvnProgramSetShaders bounds the game's by the control section (the compiler constants after the code aren't code)
+#define PACK_MAGIC "NVNSHPK1"
+static void scan_pack(Scan *s, const uint8_t *d, size_t n, const char *name) {
+    s->st->archives++;
+    for (size_t o = 16; o + 16 <= n && !s->halted; ) {
+        if (s->stop && *s->stop) { s->halted = true; break; }
+        uint32_t len = le32(d + o);
+        if (len > n - o - 16) break;
+        const uint8_t *p = d + o + 16;
+        int st = blob_stage(p, len);
+        if (st >= 0) emit_shader(s, p, len, st, name);
+        o += 16 + ((len + 15) & ~15u);
+        if (s->by_offset) sc_done = (long long)o;
+    }
 }
 
 static void scan_blob(Scan *s, const uint8_t *d, size_t n, const char *name, int depth);
@@ -230,6 +253,7 @@ static void scan_blob(Scan *s, const uint8_t *d, size_t n, const char *name, int
     else if (le32(d) == 0xFD2FB528u) own = unzstd(d, n, &on);
     if (own) d = own, n = on;
     if (!memcmp(d, "SARC", 4)) scan_sarc(s, d, n, name, depth);
+    else if (!memcmp(d, PACK_MAGIC, 8)) scan_pack(s, d, n, name);
     else {
         // whole programs from the BNSH archives (aligned blocks in shader archives): a model's fragment shaders as its
         // programs pair them (an input its vertex shader doesn't write reads a constant)
@@ -290,7 +314,8 @@ static void scan_file(Scan *s, const char *root, const char *rel) {
     if (fstat(fd, &sb) != 0 || sb.st_size < 0x100 || pread(fd, head, sizeof head, 0) != (ssize_t)sizeof head) { close(fd); return; }
     // (archives and files that may hold shaders; audio, textures and the rest aren't read)
     bool want = !memcmp(head, "SARC", 4) || !memcmp(head, "Yaz0", 4) || le32(head) == 0xFD2FB528u || !memcmp(head, "BNSH", 4) ||
-                !memcmp(head, "BAHS", 4) || !memcmp(head, "VFXB", 4) || !memcmp(head, "FSHA", 4);
+                !memcmp(head, "BAHS", 4) || !memcmp(head, "VFXB", 4) || !memcmp(head, "FSHA", 4) ||
+                !memcmp(head, PACK_MAGIC, 8);  // (shaders.nvn: the shaders setup took out, scan_pack)
     if (!want) { close(fd); return; }
     size_t n = (size_t)sb.st_size;
 #ifndef _WIN32
@@ -360,6 +385,7 @@ static void scan_preferred(Scan *s) {
             int rank = s->rank;
             s->rank = -1;
             scan_file(s, s->root, f->rel);
+            sc_done += f->size;
             s->rank = rank;
             s->st->preferred++;
             free(f->rel);
@@ -377,15 +403,30 @@ bool shader_ahead_scan(const char *romfs, AheadFn fn, void *ud, const volatile i
     memset(st, 0, sizeof *st);
     double t0 = now_ms();
     FileList fl = {0};
-    list_files(romfs, "", &fl, 0);
-    qsort(fl.v, (size_t)fl.n, sizeof *fl.v, by_rank);
-    Scan s = {.fn = fn, .ud = ud, .stop = stop, .st = st, .root = romfs, .files = &fl};
+    // A game whose shaders setup took out of its files (games/<game>/setup.py: shaders.nvn next to the RomFS, the NVN
+    // blobs one after another, as Unity's asset files keep them compressed) is read from that file alone
+    char nvn[1100];
+    snprintf(nvn, sizeof nvn, "%s/../shaders.nvn", romfs);
+    struct stat nsb;
+    bool from_nvn = stat(nvn, &nsb) == 0;
+    if (from_nvn) {
+        fl.v = calloc(1, sizeof *fl.v);
+        if (fl.v) fl.v[0] = (FileEnt){strdup("../shaders.nvn"), 0, (long long)nsb.st_size}, fl.n = fl.cap = 1;
+    } else {
+        list_files(romfs, "", &fl, 0);
+        qsort(fl.v, (size_t)fl.n, sizeof *fl.v, by_rank);
+    }
+    Scan s = {.fn = fn, .ud = ud, .stop = stop, .st = st, .root = romfs, .files = &fl, .by_offset = from_nvn};
+    long long total = 0;
+    for (int i = 0; i < fl.n; i++) total += fl.v[i].size;
+    sc_done = 0, sc_total = total;
     scanning = 1;
     for (int i = 0; i < fl.n && !s.halted && !(stop && *stop); i++) {
         scan_preferred(&s);
         if (!fl.v[i].rel) continue;
         s.rank = fl.v[i].rank;
         scan_file(&s, romfs, fl.v[i].rel);
+        sc_done += fl.v[i].size;
         free(fl.v[i].rel);
         fl.v[i].rel = NULL;
     }
@@ -484,10 +525,13 @@ void shader_ahead_set_done(const AheadShader *s) {
 }
 
 // ---- status for the menu (shader_ahead.h)
-static _Atomic int st_state, st_items, st_compiled;
+static _Atomic int st_state, st_items, st_compiled, st_panel;
 void shader_ahead_status_set(int state, int items, int compiled) { st_state = state, st_items = items, st_compiled = compiled; }
-AheadStatus shader_ahead_status(void) { return (AheadStatus){st_state, st_items, st_compiled}; }
-bool shader_ahead_fast(void) {
-    extern bool settings_ahead_fast(void);  // (runtime/settings.c)
-    return settings_ahead_fast();
+AheadStatus shader_ahead_status(void) {
+    long long t = sc_total;
+    int pm = t > 0 ? (int)(sc_done * 1000 / t) : 0;  // (999 until the compilers are through too)
+    return (AheadStatus){st_state, st_items, st_compiled, st_state == 2 ? 1000 : pm > 999 ? 999 : pm};
 }
+void shader_ahead_panel_set(bool on) { st_panel = on; }
+bool shader_ahead_panel(void) { return st_panel; }
+bool shader_ahead_fast(void) { return st_panel; }

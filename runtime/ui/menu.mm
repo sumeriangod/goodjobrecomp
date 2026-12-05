@@ -170,7 +170,12 @@ static std::atomic<bool> g_last_pad{false};
 static char g_kbd_text[400];  // (a comment: 75 characters of up to 4 bytes)
 static char g_kbd_title[200];  // the game's header or guide text, if it gives one
 static int g_kbd_max = 8;
-static bool capturing() { return g_open.load() || g_kbd.load() == 1; }
+// "Connect controllers" (menu_controllers_run): the game asked for more players than are connected
+static std::atomic<int> g_ctl{0};  // 1 open, 2 closed
+static int g_ctl_min, g_ctl_max;
+static bool capturing() {  // (and "Preparing shaders")
+    return g_open.load() || g_kbd.load() == 1 || g_ctl.load() == 1 || shader_ahead_panel();
+}
 // The on-screen controller's menu button (runtime/ui/touchpad.mm)
 extern "C" void menu_toggle(void) { set_open(!g_open.load()); }
 
@@ -389,14 +394,14 @@ typedef struct {
 } ThemePalette;
 
 static const ThemePalette kThemes[N_THEMES] = {
-    {   // Default: forest green with gold (the original look)
-        /*window*/ {0.06f, 0.09f, 0.08f, 0.94f}, /*child*/ {0.09f, 0.13f, 0.11f, 0.85f}, /*popup*/ {0.07f, 0.10f, 0.09f, 0.98f},
-        /*text*/ {0.96f, 0.94f, 0.88f, 1}, /*text_dim*/ {0.62f, 0.64f, 0.58f, 1},
-        /*frame*/ {0.13f, 0.19f, 0.16f, 1}, /*button*/ {0.14f, 0.22f, 0.18f, 1}, /*tab*/ {0.12f, 0.18f, 0.15f, 1},
-        /*hover*/ {0.15f, 0.36f, 0.25f, 1}, /*active*/ {0.19f, 0.45f, 0.31f, 1}, /*pressed*/ {0.21f, 0.50f, 0.34f, 1},
-        /*tab_selected*/ {0.21f, 0.44f, 0.31f, 1}, /*tab_alt*/ {0.19f, 0.27f, 0.22f, 1},
-        /*line*/ {0.30f, 0.36f, 0.30f, 1}, /*muted*/ {0.55f, 0.58f, 0.52f, 1},
-        /*accent*/ {0.93f, 0.76f, 0.33f, 1}, /*accent_dim*/ {0.62f, 0.49f, 0.20f, 1},
+    {   // Default: the launcher's look - charcoal panels, white text, the light blue of Good Job!'s loading screen (#42A6DC)
+        /*window*/ {0.11f, 0.11f, 0.12f, 0.95f}, /*child*/ {0.15f, 0.15f, 0.17f, 0.85f}, /*popup*/ {0.12f, 0.12f, 0.13f, 0.98f},
+        /*text*/ {1, 1, 1, 1}, /*text_dim*/ {0.66f, 0.68f, 0.72f, 1},
+        /*frame*/ {0.18f, 0.19f, 0.21f, 1}, /*button*/ {0.19f, 0.20f, 0.22f, 1}, /*tab*/ {0.16f, 0.17f, 0.19f, 1},
+        /*hover*/ {0.16f, 0.42f, 0.57f, 1}, /*active*/ {0.20f, 0.52f, 0.70f, 1}, /*pressed*/ {0.259f, 0.651f, 0.863f, 1},
+        /*tab_selected*/ {0.20f, 0.52f, 0.70f, 1}, /*tab_alt*/ {0.22f, 0.26f, 0.30f, 1},
+        /*line*/ {0.30f, 0.32f, 0.36f, 1}, /*muted*/ {0.58f, 0.62f, 0.68f, 1},
+        /*accent*/ {0.259f, 0.651f, 0.863f, 1}, /*accent_dim*/ {0.16f, 0.45f, 0.62f, 1},
         /*window_round*/ 14, /*child_round*/ 10, /*frame_round*/ 8, /*tab_round*/ 8,
         /*window_border*/ 0, /*frame_border*/ 0, /*row_round*/ 9, /*row_border*/ 1, /*row_notch*/ 0, /*border_text*/ false,
     },
@@ -758,7 +763,7 @@ static void tab_display(void) {
     opt_begin("##video", scale);
     opt_section("Display");
     opt_choice("Theme", &g_settings.theme, g_theme_names, N_THEMES, THEME_DEFAULT,
-               "The colours of this menu. Default: forest green and gold. NES: the 8-bit look of NES.css - dark panels, thick white borders, square edges and stepped corners.\n\n"
+               "The colours of this menu. Default: charcoal and light blue, like the launcher. NES: the 8-bit look of NES.css - dark panels, thick white borders, square edges and stepped corners.\n\n"
                "Styled after https://nostalgic-css.github.io/NES.css/");
     // (no "Aspect ratio" row: MPS has no widescreen hooks, widescreen_allowed() is false - it keeps 16:9 with bars)
     bool fs = g_settings.fullscreen;
@@ -829,9 +834,31 @@ static void tab_display(void) {
                "small artifacts. Replay (experimental): the game draws the in-between frame itself, with everything "
                "where it was half a frame earlier - no artifacts from guessing, but more work for the GPU. Does "
                "nothing on a 60 Hz display.");
+    static const char *fr[] = {"30 (as on the Switch)", "60"};
+    opt_choice("Frame rate", &g_settings.frame_rate, fr, 2, 0,
+               "The Switch version runs at 30 frames a second. 60 shows the game twice as often, smoother, and runs its "
+               "physics 60 times a second too; it needs about twice the work from the computer. Applies when the game "
+               "starts (Quit tab: Restart the Game).");
 
-    // (no "Skip intro" row: MPS has no hook that reads it; no "Shaders" section: MPS's shaders sit in .bea archives the
-    // compile-ahead doesn't read since v0.1.3, so "Prepared" promised no hitches it couldn't keep)
+    // (no "Skip intro" row: MPS has no hook that reads it)
+    opt_section("Shaders");
+    {   // the compile-ahead (runtime/nvn/vulkan/ahead.c): when, and how far it is
+        static const char *const prep[] = {"Before playing", "While playing"};
+        opt_choice("Prepare shaders", &g_settings.shader_prepare, prep, 2, SHADER_PREP_BEFORE,
+                   "The game's shaders are prepared once, so effects don't stutter the first time they appear; again "
+                   "only after some updates.\n"
+                   "Before playing: the first start shows \"Preparing shaders\" for a little while, then the game is "
+                   "smooth from the start.\n"
+                   "While playing: the game starts at once and they're prepared in the background, slowly so the game "
+                   "keeps its speed; until that's done, effects may stutter the first time they appear.\n"
+                   "From the next start.");
+        AheadStatus a = shader_ahead_status();
+        char v[64];
+        if (a.state == 2) snprintf(v, sizeof v, "Prepared");
+        else if (a.state == 1) snprintf(v, sizeof v, "Preparing: %d%%", a.permille / 10);
+        else snprintf(v, sizeof v, "Not started");
+        opt_action("Shader preparation", v, "How far the game's shaders are prepared.", false);
+    }
 #ifdef GAME_LA_SETTINGS  // (Link's Awakening's, from the runtime this one shares: nothing in other games)
     opt_section("Game");
     opt_toggle("Remove blur", &g_settings.blur_removal, false,
@@ -1062,6 +1089,7 @@ static void tab_about(void) {
 RT_ON_RESET(menu_reset) {
     set_open(false);
     g_kbd = 0;
+    g_ctl = 0;
     osk_cancel();
     pthread_mutex_lock(&q_lock);
     q_events.clear();
@@ -1121,6 +1149,74 @@ static void keyboard_draw(ImGuiIO &io, float scale) {
     }
     ImGui::End();
     if (g_kbd.load() != 1) was_open = false;
+}
+
+// "Connect controllers": the console's controller applet asks for the players a mode needs (Good Job!'s co-op: 2);
+// here there is no system screen, so this shows who is connected and waits until there are enough or the player goes
+// on. With one controller, the keyboard can be player 1 ("Controllers start at player 2", as in Controls).
+extern "C" int input_players(void);                         // runtime/hle/input.c
+extern "C" const char *input_player_pad_name(int player);  // (NULL: none connected)
+extern "C" void input_pads_reassign(void);
+static void controllers_draw(ImGuiIO &io, float scale) {
+    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 150));
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(fminf(io.DisplaySize.x * 0.9f, 900 * scale), 0), ImGuiCond_Always);
+    ImGui::Begin("##ctl", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                    ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PushFont(g_font_big);
+    ImGui::TextColored(accent_vec(), "Connect controllers");
+    ImGui::PopFont();
+    int n = input_players(), need = g_ctl_min, shown = g_ctl_max > need ? g_ctl_max : need;
+    if (shown > 4) shown = 4;
+    ImGui::TextWrapped(g_ctl_min == g_ctl_max ? "The game asks for %d players." : "The game asks for %d to %d players.",
+                       g_ctl_min, g_ctl_max);
+    ImGui::Spacing();
+    for (int p = 1; p <= shown; p++) {
+        const char *name = p == 1 && g_settings.pads_from_p2 ? "Keyboard" : input_player_pad_name(p);
+        if (!name && p == 1) name = "Keyboard";
+        ImGui::Text("Player %d:", p);
+        ImGui::SameLine(160 * scale);
+        if (name) ImGui::TextUnformatted(name);
+        else ImGui::TextDisabled("not connected");
+    }
+    ImGui::Spacing();
+    if (n < need) {
+        ImGui::TextWrapped("Connect another controller now.");
+        if (!g_settings.pads_from_p2) {
+            ImGui::TextWrapped("With one controller, the keyboard can be player 1:");
+            if (ImGui::Checkbox("Controllers start at player 2", &g_settings.pads_from_p2)) {
+                settings_save();
+                input_pads_reassign();
+            }
+        }
+    }
+    ImGui::Spacing();
+    char label[64];
+    if (n >= need) snprintf(label, sizeof label, "Continue");
+    else snprintf(label, sizeof label, "Continue with %d player%s", n, n == 1 ? "" : "s");
+    // (Enter, Start or the controller's A, without the nav cursor on it)
+    if (ImGui::Button(label, ImVec2(-1, 0)) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) ||
+        (n >= need && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false)))
+        g_ctl = 2;
+    ImGui::End();
+}
+
+// Game thread (runtime/hle/input.c ShowControllerSupport): show "Connect controllers", re-present the last frame until
+// the player goes on. (test) LARECOMP_CTL_AUTO=1: go on at once.
+extern "C" void menu_controllers_run(int min, int max) {
+    extern void nvn_represent(void);  // runtime/nvn/objects.c
+    g_ctl_min = min, g_ctl_max = max;
+    input_reset();
+    g_ctl = getenv("LARECOMP_CTL_AUTO") ? 2 : 1;
+    while (g_ctl.load() == 1 && !g_rt_unwind) {  // ~60 Hz (a reboot cancels)
+        uint64_t t0 = SDL_GetTicks();
+        nvn_represent();
+        uint64_t dt = SDL_GetTicks() - t0;
+        if (dt < 16) SDL_Delay((uint32_t)(16 - dt));
+    }
+    g_ctl = 0;
+    input_reset();
 }
 
 // (tests: games/smm2/mods/edit_ctl.c "kbd <text>") answer the open keyboard dialog with text
@@ -1390,7 +1486,10 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     uint64_t ov_seq = 0;
     const uint8_t *ov_img = game_overlay_image(&ov_w, &ov_h, &ov_full, &ov_seq);
     g_drew = false;
-    if (!open && !kbd && !g_settings.show_fps && !g_settings.show_memory && !ov_img && !touchpad_visible() && !notice_active()) {
+    bool prep = !open && shader_ahead_panel();
+    bool ctl = g_ctl.load() == 1;
+    if (!open && !kbd && !ctl && !g_settings.show_fps && !g_settings.show_memory && !ov_img && !touchpad_visible() &&
+        !notice_active() && !prep) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         return;
     }
@@ -1489,6 +1588,45 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::End();
     }
 
+    if (prep) {  // "Preparing shaders" (settings: Before playing), over the game until it's done or "Play now"
+        AheadStatus a = shader_ahead_status();
+        static double t0;
+        static int pm0 = -1;
+        if (pm0 < 0) t0 = now, pm0 = a.permille;
+        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 200));
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), 0, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(fminf(io.DisplaySize.x * 0.8f, 1000 * scale), 0));
+        ImGui::Begin("##prep", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::PushFont(menu_font());
+        ImGui::PushFont(menu_font_big());
+        ImGui::TextColored(accent_vec(), "Preparing shaders");
+        ImGui::PopFont();
+        char pct[16], left[96];
+        snprintf(pct, sizeof pct, "%d%%", a.permille / 10);
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, accent_vec());
+        ImGui::ProgressBar(a.permille / 1000.0f, ImVec2(-1, 0), pct);
+        ImGui::PopStyleColor();
+        double took = now - t0, part = (a.permille - pm0) / 1000.0;  // (from the rate since the screen came up)
+        double rest = part >= 0.01 && took >= 10 ? took * (1 - a.permille / 1000.0) / part : -1;
+        if (rest < 0) snprintf(left, sizeof left, "Working out how long it takes...");
+        else if (rest < 60) snprintf(left, sizeof left, "Less than a minute left");
+        else snprintf(left, sizeof left, "About %d minute%s left", (int)(rest / 60 + 0.5), rest < 90 ? "" : "s");
+        ImGui::TextUnformatted(left);
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("Done once, so effects don't stutter the first time they appear. Again only after some updates.");
+        ImGui::Spacing();
+        // (its only button: any confirm press is it - Enter, Space, the controller's A - without the nav cursor on it)
+        if (ImGui::Button("Play now", ImVec2(-1, 0)) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+            ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false) ||
+            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false))
+            shader_ahead_panel_set(false);
+        ImGui::TextDisabled("Plays at once and prepares the rest in the background: until it's done, effects may stutter the "
+                            "first time they appear.");
+        ImGui::PopTextWrapPos();
+        ImGui::PopFont();
+        ImGui::End();
+    }
+
     if (open) touch_drag_scroll(io, scale);
     opt_touch(g_touch_ui);
     if (open) {
@@ -1561,6 +1699,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     }
 
     if (kbd) keyboard_draw(io, scale);
+    if (ctl) controllers_draw(io, scale);
     ImGui::Render();
     g_drew = true;
     g_text_busy = open && ui_text_busy();

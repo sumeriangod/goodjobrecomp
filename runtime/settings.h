@@ -22,7 +22,7 @@ enum { CHAOS_LETTERS_OFF = 0, CHAOS_LETTERS_EXPLORED = 1, CHAOS_LETTERS_MAP = 2 
 // System language served to the game (runtime/services/am.c GetDesiredLanguage, services/hid_set.c GetLanguageCode):
 // the game picks its text language from it, as it would from the Switch's own system setting. LANG_AUTO follows the
 // host locale ($LC_ALL / $LC_MESSAGES / $LANG); the rest are the codes of the languages the game has text for.
-enum { LANG_AUTO = 0, N_LANGUAGES = 15 };
+enum { LANG_AUTO = 0, N_LANGUAGES = 13 };
 extern const char *const g_language_codes[N_LANGUAGES];  // what the game is told: "ja", "en-US", "es", ...
 extern const char *const g_language_names[N_LANGUAGES];  // for the menu ("Auto", "Japanese", ..., "Spanish")
 
@@ -33,6 +33,7 @@ typedef struct {
     int upscaler;        // UPSCALE_*: how a lower internal resolution reaches the window (MetalFX: macOS, FSR 1: Windows)
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window
     int frame_gen;       // FRAMEGEN_*: an in-between frame per real one for 120 Hz displays (the game stays at 60)
+    int frame_rate;      // 0: the game's own (Good Job! presents every second vsync: 30), 1: 60 (nvn/objects.c display_pace)
     float volume;        // master volume, 1 = 100%
     bool reverb;         // room reverb effect
     bool movie_audio;
@@ -73,14 +74,18 @@ typedef struct {
     char rando_seed[128];  // active randomizer seed (rando/<name>/), empty = vanilla
     bool skip_intro;     // skip the boot logo presentation animations
     int theme;           // THEME_*: the look of the menu (Video tab > Theme)
-    bool ahead_fast;     // prepare shaders at full speed (all cores, no waiting for quiet moments): Video > Shaders
+    int shader_prepare;  // SHADER_PREP_*: when the game's shaders are prepared (Video > Shaders; nvn/vulkan/ahead.c)
 } Settings;
 
+enum { SHADER_PREP_BEFORE, SHADER_PREP_WHILE };  // (at the first start, the "Preparing shaders" screen; or while playing)
 enum { N_TUNIC_COLOURS = 13, N_HEART_COLOURS = 9 };
 extern const char *const g_tunic_colours[N_TUNIC_COLOURS];
 extern const char *const g_heart_colours[N_HEART_COLOURS];
 
 extern Settings g_settings;
+// frame_rate as the running game started (-1: not known yet, frame_rate then): Good Job!'s physics step is set
+// as it loads (games/goodjob/physics_rate.c), so a change in the menu waits for the next start
+extern int g_frame_rate_boot;
 
 void settings_load(void);
 void settings_save(void);

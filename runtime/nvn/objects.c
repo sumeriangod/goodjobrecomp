@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "../kernel.h"
+#include "../settings.h"
 #include "nvn.h"
 #include "shader_ahead.h"
 
@@ -17,7 +18,8 @@ static uint64_t next_debug_id = 1;
 // NVNdeviceInfo -> value
 static uint32_t device_integer(uint32_t which) {
     static const uint32_t v[] = {
-        [0] = 53, [1] = 311,           // API version (LAS reported 207 for LA; SMM2 v3.0.3 requires 53.x, x >= 311)
+        [0] = 53, [1] = 312,           // API version (LAS reported 207 for LA; SMM2 v3.0.3 requires 53.x, x >= 311;
+                                       // Good Job!'s Unity 53.x, x > 311 - it traps at main 0x1def5e0 otherwise)
         [2] = 14, [3] = 65536, [4] = 256, [5] = 8, [6] = 16, [7] = 4, [8] = 16, [9] = 32,
         [10] = 16, [11] = 4, [12] = 4, [13] = 4, [14] = 16, [15] = 32, [16] = 32,
         [17] = 256, [18] = 256,        // reserved texture / sampler descriptors
@@ -400,6 +402,7 @@ static NvnTexture *texture_from_builder(uint64_t b) {
     t->stride = G(uint64_t, b, 0x30);
     uint64_t pool = G(uint64_t, b, 0x38);
     t->pool = pool ? HOST(NvnPool, pool) : NULL;
+    t->pool_guest = pool;
     t->pool_offset = G(uint64_t, b, 0x40);
     t->addr = t->pool ? t->pool->storage + t->pool_offset : 0;
     builder_layout(b, &t->layout);
@@ -455,7 +458,7 @@ NVN(nvnTextureGetSwizzle) { for (int i = 0; i < 4; i++) *(uint32_t *)AP(1 + i) =
 NVN(nvnTextureGetDepthStencilMode) { RET(TEX->ds_mode); }
 NVN(nvnTextureGetStride) { RET(TEX->stride); }
 NVN(nvnTextureGetTextureAddress) { RET(TEX->addr); }
-NVN(nvnTextureGetMemoryPool) { RET(0); }
+NVN(nvnTextureGetMemoryPool) { RET(TEX->pool_guest); }
 NVN(nvnTextureGetMemoryOffset) { RET(TEX->pool_offset); }
 NVN(nvnTextureGetStorageSize) { RET(nvn_texture_storage_size(TEX)); }
 NVN(nvnTextureGetDebugID) { RET(TEX->debug_id); }
@@ -733,7 +736,7 @@ NVN(nvnWindowInitialize) {
     w->interval = (int)G(uint32_t, A(1), 0x20);
     w->active = G(uint32_t, A(1), 0x24) ? (int)G(uint32_t, A(1), 0x24) : w->num;
     SET_HOST(A(0), w);
-    LOG("[nvn] window with %d textures\n", w->num);
+    LOG("[nvn] window with %d textures, present interval %d\n", w->num, w->interval);
     RET(1);
 }
 NVN(nvnWindowFinalize) { (void)c; }
@@ -744,7 +747,10 @@ NVN(nvnWindowGetNumTextures) { RET(WIN->num); }
 NVN(nvnWindowGetNumActiveTextures) { RET(WIN->active); }
 NVN(nvnWindowSetNumActiveTextures) { WIN->active = (int)A(1); }
 NVN(nvnWindowGetPresentInterval) { RET(WIN->interval); }
-NVN(nvnWindowSetPresentInterval) { WIN->interval = (int)A(1); }
+NVN(nvnWindowSetPresentInterval) {
+    if (WIN->interval != (int)A(1)) LOG("[nvn] present interval %d\n", (int)A(1));  // (2: 30 fps; Video > Frame rate)
+    WIN->interval = (int)A(1);
+}
 NVN(nvnWindowSetCrop) { int *cr = WIN->crop; cr[0] = (int)A(1); cr[1] = (int)A(2); cr[2] = (int)A(3); cr[3] = (int)A(4); }
 NVN(nvnWindowGetCrop) { memcpy(AP(1), WIN->crop, 16); }
 NVN(nvnWindowAcquireTexture) {
@@ -769,6 +775,8 @@ static void display_pace(int interval) {
     static int off = -1;
     if (off < 0) off = getenv("RECOMP_NO_DISPLAY_PACE") != NULL;
     if (off || interval <= 0) return;
+    // (Video > Frame rate 60: Good Job!'s Unity asks for 2; as the game started, with its physics step)
+    if ((g_frame_rate_boot >= 0 ? g_frame_rate_boot : g_settings.frame_rate) && interval > 1) interval = 1;
     const uint64_t vsync = 1000000000ull / 60;
     uint64_t now = plat_now_ns();
     if (next > now && next - now < 4 * vsync) {
@@ -791,6 +799,10 @@ static pthread_mutex_t g_present_mx = PTHREAD_MUTEX_INITIALIZER;  // (nvn_repres
 static _Atomic uint64_t g_game_present_ns;                        // the game's last present
 
 NVN(nvnQueuePresentTexture) {
+#ifdef _WIN32
+    static bool sampled;  // (LARECOMP_SAMPLE / _ALL: from the first present; exec.c's pace hook runs only with GAME_PACE)
+    if (!sampled) sampled = true, plat_sample_this_thread();
+#endif
     NvnWindow *w = HOST(NvnWindow, A(1));
     int i = (int)A(2);
     int hidden = atomic_load(&g_present_hidden);

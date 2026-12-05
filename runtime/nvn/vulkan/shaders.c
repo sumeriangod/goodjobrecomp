@@ -37,11 +37,11 @@ static uint64_t src_hash(const char *src, int stage) {
 }
 
 // The cache is kept to a size: a file used (read, or found by the compile-ahead) is touched, and at each start the
-// least recently used go once the folder holds more than SPIRV_KEEP_MAX, down to SPIRV_KEEP (one full set of the
-// game's shaders is about 470 MB; a new version whose translation changes adds another, the old one ages out). Left
-// over temporary files (a store cut short) go too. LARECOMP_NO_SPIRV_PRUNE=1: off.
-#define SPIRV_KEEP_MAX (640ull << 20)
-#define SPIRV_KEEP (480ull << 20)
+// least recently used go once the folder holds more than SPIRV_KEEP_MAX, down to SPIRV_KEEP (the compile-ahead's full
+// set of MPS's shaders is 6.4 GB, 47,000 files: it must stay whole; a new version whose translation changes adds
+// another, the old one ages out). Left over temporary files (a store cut short) go too. LARECOMP_NO_SPIRV_PRUNE=1: off.
+#define SPIRV_KEEP_MAX (10ull << 30)
+#define SPIRV_KEEP (8ull << 30)
 typedef struct { char name[40]; time_t t; long long size; } CacheFile;
 static int by_time(const void *a, const void *b) {
     time_t x = ((const CacheFile *)a)->t, y = ((const CacheFile *)b)->t;

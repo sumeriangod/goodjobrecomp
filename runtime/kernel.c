@@ -135,6 +135,7 @@ static void core_release(KThread *t) {
 }
 
 static void core_acquire(KThread *t) {
+    // (on for Good Job! too: without them 2 of 3 boots froze, every thread waiting; 3 of 3 ran with them, 2026-12-04)
     if (cores_off < 0) cores_off = getenv("RECOMP_NO_CORES") != NULL;
     if (!t || t->core < 0 || cores_off) return;
     Core *c = &g_cores[t->core];
@@ -192,6 +193,39 @@ static bool kwait(int64_t timeout_ns, const struct timespec *ts) {
     g_blocked_ns += plat_now_ns() - t0;
     core_acquire(t_cur);
     return r;
+}
+
+// ---- thread pausing (svcSetThreadActivity: nn::os::SuspendThread, IL2CPP's garbage collector stopping the world).
+// A paused thread runs no more guest code: it parks at its next safe point - a syscall's return or an indirect call
+// (dispatch.c), where its guest registers are all in its Cpu - holding no lock and no core, until it is resumed.
+// KThread.safe > 0 while it runs no guest code: SetThreadActivity waits for that. (After the Graveyard Keeper recomp's.)
+static pthread_mutex_t g_pause_m = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_pause_cv = PTHREAD_COND_INITIALIZER;
+
+static void park_if_paused(KThread *t) {  // (t in a safe point, no lock held)
+    if (!__atomic_load_n(&t->paused, __ATOMIC_SEQ_CST)) return;
+    if (t->core >= 0) { pthread_mutex_lock(&g_klock); core_release(t); pthread_mutex_unlock(&g_klock); }
+    pthread_mutex_lock(&g_pause_m);
+    while (__atomic_load_n(&t->paused, __ATOMIC_SEQ_CST) && !g_rt_unwind) pthread_cond_wait(&g_pause_cv, &g_pause_m);
+    pthread_mutex_unlock(&g_pause_m);
+    if (t->core >= 0) { pthread_mutex_lock(&g_klock); core_acquire(t); pthread_mutex_unlock(&g_klock); }
+}
+
+// Back to guest code from a safe point. safe drops before paused is read (both sequentially consistent, as
+// SetThreadActivity stores paused before it reads safe): a pause that came meanwhile is seen, and parked for.
+static void leave_safe(KThread *t) {
+    for (;;) {
+        __atomic_sub_fetch(&t->safe, 1, __ATOMIC_SEQ_CST);
+        if (!__atomic_load_n(&t->paused, __ATOMIC_SEQ_CST)) return;
+        __atomic_add_fetch(&t->safe, 1, __ATOMIC_SEQ_CST);
+        park_if_paused(t);
+    }
+}
+
+void kernel_pause_point(KThread *t) {
+    __atomic_add_fetch(&t->safe, 1, __ATOMIC_SEQ_CST);
+    park_if_paused(t);
+    leave_safe(t);
 }
 
 // ------------------------------------------------------------------ memory map
@@ -686,21 +720,37 @@ static int prof_svc = -1;
 static void svc_entry(Cpu *c, uint32_t imm, uint64_t pc);
 void rt_svc(Cpu *c, uint32_t imm, uint64_t pc) {
     rt_unwind_point();
-    if (t_cur) {
-        t_cur->last_svc = imm | 0x100;  // (0x100: inside it)
-        if (!cores_off && t_cur->core >= 0) {  // (a better-priority thread waiting for this core: it goes first)
+    KThread *me = t_cur;
+    if (me) {
+        __atomic_add_fetch(&me->safe, 1, __ATOMIC_SEQ_CST);  // (in the kernel: SetThreadActivity needn't wait for it)
+        me->last_svc = imm | 0x100;  // (0x100: inside it)
+        if (!cores_off && me->core >= 0) {  // (a better-priority thread waiting for this core: it goes first)
             pthread_mutex_lock(&g_klock);
-            core_check(t_cur);
+            core_check(me);
             pthread_mutex_unlock(&g_klock);
         }
     }
     svc_entry(c, imm, pc);
-    if (t_cur) t_cur->last_svc &= 0xFF;
+    if (me) {
+        me->last_svc &= 0xFF;
+        park_if_paused(me);  // (paused while in here: not back to guest code until resumed)
+        leave_safe(me);
+    }
     rt_unwind_point();
 }
 
 // Every guest thread: where it is and what it waits for (a hang: SIGUSR1, or the SIGTERM that ends a stuck run).
 // Best effort: no lock is taken (it may be called from a signal handler while a thread holds g_klock).
+// (profiling: platform/windows.c LARECOMP_SAMPLE_ALL) the live guest threads, up to max: their KThreads
+int kernel_threads_snapshot(KThread **out, int max) {
+    int n = 0;
+    pthread_mutex_lock(&g_klock);
+    for (KThread *t = g_threads; t && n < max; t = t->anext)
+        if (t->started && !t->finished) out[n++] = t;
+    pthread_mutex_unlock(&g_klock);
+    return n;
+}
+
 void kernel_dump_threads(void) {
     LOG("[threads] guest threads:\n");
     for (KThread *t = g_threads; t; t = t->anext) {
@@ -997,6 +1047,8 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         case 16: case 17: v = 0; break;
         case 18: v = GAME_TITLE_ID; break;  // program id
         case 20: v = 0; break;
+        case 23: v = 1; break;  // IsApplication
+        case 24: v = 128; break;  // FreeThreadCount (HOS 11+; Unity's SDKs ask at boot): the host makes threads freely
         default: r = R_INVALID_ENUM; LOG("[kernel] GetInfo unknown id %u/%llu\n", id0, x[3]);
         }
         x[0] = r;
@@ -1012,6 +1064,51 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         region_remove(x[0]);
         x[0] = R_OK;
         break;
+    case 0x32: {  // SetThreadActivity(handle, activity): 0 runnable, 1 paused
+        KObject *o = handle_get((uint32_t)x[0]);
+        if (!o || o->type != KOBJ_THREAD) { x[0] = R_INVALID_HANDLE; break; }
+        KThread *t = (KThread *)o;
+        if (x[1] == 1) {
+            __atomic_store_n(&t->paused, 1, __ATOMIC_SEQ_CST);
+            // (as Horizon: back once the thread runs no guest code - it parks at its next safe point; one that runs on
+            // without reaching one for 2 s is reported and taken as paused)
+            uint64_t t0 = plat_now_ns();
+            while (t != t_cur && t->started && !t->finished && !__atomic_load_n(&t->safe, __ATOMIC_SEQ_CST) && !g_rt_unwind) {
+                if (plat_now_ns() - t0 > 2000000000ull) {
+                    LOG("[kernel] SetThreadActivity: thread %llu reached no safe point in 2 s\n", (unsigned long long)t->id);
+                    break;
+                }
+                sched_yield();
+            }
+        } else {
+            pthread_mutex_lock(&g_pause_m);
+            __atomic_store_n(&t->paused, 0, __ATOMIC_SEQ_CST);
+            pthread_cond_broadcast(&g_pause_cv);
+            pthread_mutex_unlock(&g_pause_m);
+        }
+        x[0] = R_OK;
+        break;
+    }
+    case 0x33: {  // GetThreadContext3(out ThreadContext *, handle): a paused thread's registers
+        KObject *o = handle_get((uint32_t)x[1]);
+        if (!o || o->type != KOBJ_THREAD) { x[0] = R_INVALID_HANDLE; break; }
+        KThread *t = (KThread *)o;
+        // nn::svc::ThreadContext: x0-x28, fp, lr, sp, pc, pstate (+pad), v0-v31, fpcr, fpsr, tpidr (0x320 bytes)
+        uint8_t *out = (uint8_t *)(uintptr_t)x[0];
+        memset(out, 0, 0x320);
+        memcpy(out, t->cpu.x, 31 * 8);  // (x0-x28, fp = x29, lr = x30)
+        memcpy(out + 0xF8, &t->cpu.sp, 8);
+        uint64_t tpc = t->cpu.pc ? t->cpu.pc : t->cpu.x[30];
+        memcpy(out + 0x100, &tpc, 8);
+        uint32_t pstate = (uint32_t)t->cpu.nzcv, fpcr = (uint32_t)t->cpu.fpcr, fpsr = (uint32_t)t->cpu.fpsr;
+        memcpy(out + 0x108, &pstate, 4);
+        memcpy(out + 0x110, t->cpu.v, 32 * 16);
+        memcpy(out + 0x310, &fpcr, 4);
+        memcpy(out + 0x314, &fpsr, 4);
+        memcpy(out + 0x318, &t->cpu.tpidr, 8);
+        x[0] = R_OK;
+        break;
+    }
     case 0x34: x[0] = svc_wait_for_address(x[0], (uint32_t)x[1], (int32_t)x[2], (int64_t)x[3]); break;
     case 0x35: x[0] = svc_signal_to_address(x[0], (uint32_t)x[1], (int32_t)x[2], (int32_t)x[3]); break;
     case 0x45: {  // CreateEvent -> w1 writable, w2 readable
@@ -1039,6 +1136,9 @@ void kernel_stop_threads(void (*idle)(void)) {
             if (t->started && !t->finished) { live++; wake(t); }
         pthread_cond_broadcast(&g_nothread_cond);
         pthread_mutex_unlock(&g_klock);
+        pthread_mutex_lock(&g_pause_m);  // (threads parked by svcSetThreadActivity)
+        pthread_cond_broadcast(&g_pause_cv);
+        pthread_mutex_unlock(&g_pause_m);
         if (!live) break;
         uint64_t now = plat_now_ns();
         if (now - logged > 3000000000ull) {  // (a thread that never reaches a safe point: who and where)

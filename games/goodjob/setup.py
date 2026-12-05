@@ -1,4 +1,4 @@
-"""Lay out the player's own Mario Party Superstars files (1.1.1 or 1.1.0: the game with its update applied) for the
+"""Lay out the player's own Good Job! files (1.0.0, its only version; no update exists) for the
 recomp (versions.py next to this script: title, versions, ExeFS files, the update). The launcher gives it folders only (launcher_game.c
 extracted_only); the NSP / XCI path below is kept for `make setup` from a source checkout.
 
@@ -41,7 +41,8 @@ BUILD_IDS = versions.BUILD_IDS[versions.VERSION]  # (its modules' names; each ve
 # The game and version are versions.py's (V: the newest it takes, VS: all of them)
 V, VS, TITLE = versions.VERSION, versions.VERSIONS, versions.TITLE
 NEEDS_UPDATE = versions.UPDATE_TITLE_ID is not None  # (False: the base game's own version, no update used)
-GET_VERSION = f'extract the game with its {V} update applied (the update the console downloads)'
+GET_VERSION = (f'extract the game with its {V} update applied (the update the console downloads)' if NEEDS_UPDATE else
+               'extract the game again from your own copy')
 
 
 class SetupError(Exception):
@@ -97,7 +98,7 @@ def wrong_version(exefs_dirs):
         ver = exefs_version(d)
         found.add(ver or f'unknown (main build id {(build_id(os.path.join(d, "main")) or "?")[:16]})')
     hint = f'The recomp takes {TITLE} {" or ".join(VS)}: {GET_VERSION}.'
-    if found == {'1.0.0'}:
+    if NEEDS_UPDATE and found == {'1.0.0'}:
         hint = f'1.0.0 is the game without its update. {hint}'
     return SetupError('WRONG_VERSION', f'These game files are version {", ".join(sorted(found))}', hint)
 
@@ -622,16 +623,28 @@ def setup_from_sources(sources, out, keys, hactool, check_hashes=True):
         raise SetupError('ROMFS_SMALL', f'The game data has only {n} files',
                          'The RomFS looks incomplete: extract it again (the whole RomFS of the game'
                          f'{" with the update" if NEEDS_UPDATE else ""}).')
+    # (versions.py names the RomFS's version by a marker file: an NRO's build id, or another file's SHA-256)
+    marker_ids = getattr(versions, 'ROMFS_BUILD_IDS', None) or versions.ROMFS_SHA256
     try:
-        got = build_id(os.path.join(dst, versions.ROMFS_MARKER))
+        got = (build_id if versions.ROMFS_MARKER.endswith('.nro') else sha256)(os.path.join(dst, versions.ROMFS_MARKER))
     except OSError:
         got = None
-    if got != versions.ROMFS_BUILD_IDS[ver]:
-        rv = next((v for v, i in versions.ROMFS_BUILD_IDS.items() if i == got), None)
+    if got != marker_ids[ver]:
+        rv = next((v for v, i in marker_ids.items() if i == got), None)
         raise SetupError('ROMFS_VERSION', f'The game data (RomFS) is {"version " + rv if rv else "of another version"}, '
                          f'not {ver} like the game code (ExeFS)',
-                         f'Extract the RomFS again with the {ver} update applied, the same version as the ExeFS.')
+                         f'Extract the RomFS again{f" with the {ver} update applied" if NEEDS_UPDATE else ""}, '
+                         'the same version as the ExeFS.')
     say('found', f'RomFS: {n} files')
+    # The game's shaders out of its Unity data, for the "Preparing shaders" screen (runtime/nvn/shader_ahead.c reads
+    # shaders.nvn next to the RomFS). Without them the game still runs, compiling each shader at its first use.
+    say('step', 'Reading the game\'s shaders')
+    try:
+        import unity_shaders
+        objs, shaders = unity_shaders.extract(os.path.join(dst, 'Data'), os.path.join(out, 'shaders.nvn'))
+        say('found', f'Shaders: {shaders} ({objs} Unity shaders)')
+    except Exception as e:  # noqa: BLE001 (best effort: never a reason to stop the setup)
+        say('found', f'Shaders: not read ({type(e).__name__}: {e})')
     with open(os.path.join(out, 'setup.json'), 'w', encoding='utf-8') as f:
         # (sources as given: the launcher compares them with what the player chose)
         json.dump({'version': ver, 'sources': list(sources), 'exefs': os.path.abspath(ex),

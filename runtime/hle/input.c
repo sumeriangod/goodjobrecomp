@@ -1203,27 +1203,39 @@ HLE_FUNC("_ZN2nn3hid22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21
     info[1] = h & 1;    // position: left / right
 }
 
-// Controller support (the system's "change grip / order" screen): on the Switch nn::hid::ShowControllerSupport launches
-// a library applet; our am service has none, so a game waiting for it (SMM2: Play Together) would hang. It is answered
-// at once with the controllers as they are: player 1 and one more player per further controller (players 2-4).
-// ControllerSupportArg: u8 min players, u8 max players, ...; ControllerSupportResultInfo: s8 players, u8 pad[3],
-// u32 selected Npad id.
+// Controller support (the system's "connect controllers" screen): on the Switch nn::hid::ShowControllerSupport launches
+// a library applet; our am service has none, so a game waiting for it (SMM2: Play Together) would hang. With enough
+// controllers it is answered at once with them: player 1 and one more player per further controller (players 2-4).
+// With fewer than the game asks for (Good Job!'s co-op: 2), "Connect controllers" (runtime/ui/menu.mm) waits until
+// there are enough or the player goes on. ControllerSupportArg: u8 min players, u8 max players, ...;
+// ControllerSupportResultInfo: s8 players, u8 pad[3], u32 selected Npad id.
 int input_players(void) {
     int n = 1;
     for (int i = 0; i < EXTRA_PADS; i++) n += extra_connected(i);
     return n;
 }
-HLE_FUNC("_ZN2nn3hid21ShowControllerSupportEPNS0_27ControllerSupportResultInfoERKNS0_20ControllerSupportArgE",
-         hid_show_controller_support) {
-    uint64_t out = c->x[0], arg = c->x[1];
+void menu_controllers_run(int min, int max);  // runtime/ui/menu.mm
+static int controller_support(uint64_t arg) {
     int min = arg ? *(const int8_t *)(uintptr_t)arg : 0, max = arg ? *(const int8_t *)(uintptr_t)(arg + 1) : 0;
+    if (input_players() < min) menu_controllers_run(min, max > min ? max : min);
     int n = input_players();
     if (max > 0 && n > max) n = max;
+    LOG("[hid] controller support (players %d..%d): %d player(s)%s\n", min, max, n,
+        n < min ? " - fewer than the game asks for" : "");
+    return n;
+}
+HLE_FUNC("_ZN2nn3hid21ShowControllerSupportEPNS0_27ControllerSupportResultInfoERKNS0_20ControllerSupportArgE",
+         hid_show_controller_support) {
+    uint64_t out = c->x[0];
+    int n = controller_support(c->x[1]);
     if (out) {
         *(int8_t *)(uintptr_t)out = (int8_t)n;
         *(uint32_t *)(uintptr_t)(out + 4) = 0;  // Npad No. 1
     }
-    LOG("[hid] controller support (players %d..%d): %d player(s)%s\n", min, max, n,
-        n < min ? " - fewer than the game asks for" : "");
+    c->x[0] = 0;
+}
+// (the overload without a result: Good Job! imports both)
+HLE_FUNC("_ZN2nn3hid21ShowControllerSupportERKNS0_20ControllerSupportArgE", hid_show_controller_support_noresult) {
+    controller_support(c->x[0]);
     c->x[0] = 0;
 }

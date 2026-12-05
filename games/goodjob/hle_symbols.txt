@@ -1,0 +1,3 @@
+# Guest functions of Good Job! replaced by host code before recompiling: one mangled symbol per line.
+# musl's longjmp (sdk): it returns into the middle of setjmp's caller, which recompiled code can't (runtime/hle/setjmp.c)
+longjmp

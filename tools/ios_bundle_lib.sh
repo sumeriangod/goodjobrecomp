@@ -15,7 +15,7 @@ ios_info_plist() {
     <key>CFBundleIdentifier</key><string>$bundle_id</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>MPSRecomp</string>
-    <key>CFBundleDisplayName</key><string>$(sed -n 's/^GAME_MOBILE_TITLE *:= *//p' games/mps/game.mk)</string>
+    <key>CFBundleDisplayName</key><string>$(sed -n 's/^GAME_MOBILE_TITLE *:= *//p' games/goodjob/game.mk)</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
     <key>CFBundleVersion</key><string>$build</string>

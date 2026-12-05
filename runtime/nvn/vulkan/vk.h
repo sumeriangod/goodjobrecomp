@@ -122,6 +122,7 @@ typedef struct TexBackend {
     uint32_t tp_gen;     // texpatch_generation() it was last uploaded with
     int reg;  // slot in textures.c's live list + 1 (a reboot destroys them all)
     int refs;  // texture objects sharing it (aliases of the same storage: textures.c tex_backend)
+    uint64_t drawn_frame, drawn_prev;  // renderer_present_count() + 1 of the last two frames a pass drew into it (exec.c)
 } TexBackend;
 
 TexBackend *vk_tex(NvnTexture *t, bool for_render);  // backend image (uploads CPU contents unless for_render)

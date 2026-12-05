@@ -5,7 +5,8 @@
 #include <stdatomic.h>
 #include <stdint.h>
 
-// prefetch (default): builds start ahead and in the background, a draw waits for its own; sync
+// prefetch (default): builds start ahead and in the background, a draw waits for its own (Vulkan: or is skipped
+// meanwhile when its pass's targets were drawn the frame before, exec.c may_skip_build); sync
 // (LARECOMP_NO_SHADER_PREFETCH=1): built inline on first use; skip (LARECOMP_ASYNC_SHADERS=1, LAS's way): built in
 // the background, draws skipped meanwhile
 enum { SHADERS_PREFETCH, SHADERS_SYNC, SHADERS_SKIP };
@@ -33,7 +34,7 @@ JobQueue *jobq_create(int nthreads);
 void jobq_submit(JobQueue *q, BuildJob *j, void (*fn)(void *), void *arg);  // (j: the caller's, e.g. in the object)
 void job_run_or_wait(JobQueue *q, BuildJob *j);  // still queued: run here, now; else wait until it's done
 
-typedef struct { uint64_t draws, submits, scan_ns, progs, pipes, waits, unforeseen; double wait_ms, worst_ms; } PrefetchStats;
+typedef struct { uint64_t draws, submits, scan_ns, progs, pipes, waits, unforeseen, skips; double wait_ms, worst_ms; } PrefetchStats;
 extern PrefetchStats g_prefetch;
 void prefetch_stats_tick(uint64_t presented);  // the stats line every 600 presented frames (then reset)
 void prefetch_stats_log(void);                 // the stats line now (also at exit)

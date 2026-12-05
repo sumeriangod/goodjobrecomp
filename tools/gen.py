@@ -18,12 +18,12 @@ from collections import Counter
 import unicorn as uc
 from unicorn import arm64_const as A
 
-from analyze import eh_frame_functions
+from analyze import eh_frame_extents, eh_frame_functions, eh_landing_pads
 from lifter import Insn, Lifter, Unsupported, bits, emit_asm_batch, hx, sext
-from nso import Nso, R_AARCH64_RELATIVE
+from nso import Nso, R_AARCH64_JUMP_SLOT, R_AARCH64_RELATIVE
 
 SCRATCH_MEM = 0x7300000000
-HUGE_SWITCH_FN = 16000  # instructions (see emit_function)
+HUGE_SWITCH_FN = 8000  # instructions (see emit_function; Good Job!'s main has one of 13,222 that took over 30 min at -O1)
 
 
 def sext26(w):
@@ -39,6 +39,18 @@ def sanitize(sym):
     return 'hle_' + re.sub(r'[^A-Za-z0-9_]', '_', sym)
 
 
+SETJMP_SYMS = ('setjmp', '_setjmp', '__setjmp')
+
+
+def setjmp_call(t, ret):
+    """A call to the guest setjmp. The recompiled code can't resume in the middle of a function, where the guest
+    longjmp returns to, so the call gets a host setjmp in the C function of the caller (runtime/hle/setjmp.c):
+    the guest longjmp (HLE) restores the registers the guest setjmp saved and jumps back here with x0 set.
+    (After the Graveyard Keeper recomp's, MIT.)"""
+    return (f'{{ jmp_buf *hb_ = rt_setjmp_slot(c, c->x[0]); '
+            f'if (!setjmp(*hb_)) {{ c->x[30] = {hx(ret)}; {fname(t)}(c); }} }}')
+
+
 class Module:
     def __init__(self, name, path, base, simd='asm'):
         self.name = name
@@ -52,9 +64,64 @@ class Module:
         self.cache = {}
         self.stats = Counter()
         self.mu = None
+        # C++ exceptions (runtime/cpu.h RtEhFrame): the FDE ranges, and each FDE function's landing pads (each one a
+        # function entry of its own); the calls to setjmp (setjmp_call)
+        self.fdes = sorted((base + a, base + b) for a, b in eh_frame_extents(n) if b > a)
+        self.fde_starts = [a for a, _ in self.fdes]
+        self.lpads = {base + f: {base + p for p in ps} for f, ps in eh_landing_pads(n).items()}
+        self.setjmps = self.setjmp_targets()
 
     def in_text(self, a):
         return self.lo <= a < self.hi and a % 4 == 0
+
+    def fde(self, a):
+        """(start, end) of the eh_frame function holding a, or None (code without unwind info)."""
+        i = bisect.bisect_right(self.fde_starts, a) - 1
+        if i >= 0 and a < self.fdes[i][1]:
+            return self.fdes[i]
+        return None
+
+    def eh_frame_of(self, entry, end):
+        """The FDE range a C function entry..end records as an exception frame (runtime/cpu.h RtEhFrame), or None:
+        part of a guest function with landing pads, and it makes calls (a piece that doesn't is never the frame
+        an exception passes through)."""
+        f = self.fde(entry)
+        if f is None or f[0] not in self.lpads:
+            return None
+        if not any(self.lift(a).kind in ('bl', 'blr') for a in range(entry, end, 4)):
+            return None
+        return f
+
+    def is_unwind_jumpto(self, entry):
+        """libunwind's __libunwind_Registers_arm64_jumpto: ldp x2, x3, [x0, #0x10] ... mov sp, x16; ret, or the
+        older Registers_arm64::jumpto (Good Job!'s nnSdk 9.3.1): ... ldp x0, x1, [x0]; ret"""
+        if not self.in_text(entry) or self.word(entry) != 0xA9410C02:
+            return False
+        for a in range(entry, min(entry + 0x200, self.hi), 4):
+            if self.word(a) == 0xD65F03C0:
+                return self.word(a - 4) in (0x9100021F, 0xA9400400)
+        return False
+
+    def setjmp_targets(self):
+        """Addresses whose call is a call to setjmp: the function itself (a module defining it) and the PLT stubs
+        bound to it (adrp x16; ldr x17, [x16, #o]; add x16, x16, #o; br x17 through a JUMP_SLOT slot of it)."""
+        n, b = self.nso, self.base
+        out = {b + v for s, info, shndx, v, size in n.syms if shndx and s in SETJMP_SYMS}
+        slots = {b + off for off, typ, si, add in n.relocs
+                 if typ == R_AARCH64_JUMP_SLOT and si < len(n.syms) and n.syms[si][0] in SETJMP_SYMS}
+        if not slots:
+            return out
+        for a in range(self.lo, self.hi - 12, 4):
+            w = self.word(a)
+            if (w & 0x9F00001F) != 0x90000010 or self.word(a + 12) != 0xD61F0220:  # adrp x16 ... br x17
+                continue
+            ld = self.word(a + 4)
+            if (ld & 0xFFC003FF) != 0xF9400211:  # ldr x17, [x16, #imm]
+                continue
+            page = sext(((w >> 29) & 3) | ((w >> 5) & 0x7FFFF) << 2, 21) << 12
+            if (a & ~0xFFF) + page + ((ld >> 10) & 0xFFF) * 8 in slots:
+                out.add(a)
+        return out
 
     def word(self, a):
         return self.words[(a - self.lo) // 4]
@@ -81,6 +148,8 @@ class Module:
         for off, typ, sym, add in n.relocs:
             if typ == R_AARCH64_RELATIVE:
                 starts.add(b + add)
+        for pads in self.lpads.values():
+            starts |= pads
         starts = sorted(a for a in starts if self.in_text(a))
         return starts
 
@@ -361,6 +430,14 @@ class Module:
             out.append('}')
             return out
         out.append(f'    FN_ENTER({hx(entry)});')
+        eh = self.eh_frame_of(entry, end)
+        if eh:
+            # (a landing: runtime/hle/unwind.c set c->pc to the pad, a function of its own, and popped this record)
+            out.append(f'    RtEhFrame eh_; eh_.lo = {hx(eh[0])}; eh_.hi = {hx(eh[1])}; eh_.sp = c->sp; '
+                       f'eh_.start = {int(entry == eh[0])}; eh_.prev = c->eh_top; c->eh_top = &eh_;')
+            out.append('    if (__builtin_expect(setjmp(eh_.jb), 0)) { rt_dispatch(c); return; }')
+            self.stats['eh_frames'] += 1
+        body_from = len(out)
         batch = []
         refs = set()
 
@@ -420,7 +497,11 @@ class Module:
                 out.append(f'    if ({ins.cond}) {{ {jump(ins.target)} }}')
             elif k == 'bl':
                 t = ins.target
-                if self.in_text(t):
+                if t in self.setjmps:
+                    refs.add(t)
+                    out.append('    ' + setjmp_call(t, a + 4))
+                    self.stats['setjmp_calls'] += 1
+                elif self.in_text(t):
                     refs.add(t)
                     out.append(f'    c->x[30] = {hx(a + 4)}; {fname(t)}(c);')
                 else:
@@ -449,6 +530,11 @@ class Module:
             cases = ' '.join(f'case {hx(t)}: goto L_{t:x};' for t in range(entry, end, 4))
             out.append(f'    switch (c->pc) {{ {cases} default: break; }}')
             out.append('    __attribute__((musttail)) return rt_dispatch(c);')
+        if eh:  # every way out of the C function pops the record
+            for i in range(body_from, len(out)):
+                l = re.sub(r'__attribute__\(\(musttail\)\) return ([^;]*);',
+                           r'{ c->eh_top = eh_.prev; __attribute__((musttail)) return \1; }', out[i])
+                out[i] = re.sub(r'(?<![\w.])return;', '{ c->eh_top = eh_.prev; return; }', l)
         out.append('}')
         self._refs = refs
         return out
@@ -583,6 +669,8 @@ def main():
                 a = order[ci]
                 ci += 1
                 end, labels, tables = entries[a]
+                if m.is_unwind_jumpto(a):  # (libunwind's landing: runtime/hle/unwind.c)
+                    hle[a] = 'rt_unwind_jumpto'
                 lines = m.emit_function(a, end, labels, tables, hle)
                 r = getattr(m, '_refs', set())
                 m._refs = set()

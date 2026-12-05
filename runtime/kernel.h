@@ -40,7 +40,18 @@ struct KThread {
     bool want_core;        // waiting for its core (kernel.c "cores"); core: -1 = not pinned
     uint32_t last_svc;     // (diagnostics: kernel_dump_threads)
     KThread *anext;        // every thread of this boot not yet reaped (g_klock)
+    // svcSetThreadActivity: paused by another thread (nn::os::SuspendThread: IL2CPP's garbage collector stops the
+    // world with it, then reads each thread's registers and stack). A paused thread parks at its next safe point (a
+    // syscall's return, an indirect call), where its guest registers are all in cpu. From the Graveyard Keeper recomp
+    // (MIT, the same LAS Recomp lineage).
+    volatile int paused;
+    volatile int safe;     // > 0: not running guest code (in a syscall, parked) - what SetThreadActivity waits for
 };
+
+// A safe point for a thread another one paused (svcSetThreadActivity): parks there until it is resumed
+void kernel_pause_point(KThread *t);
+// (profiling) the live guest threads, up to max (platform/windows.c LARECOMP_SAMPLE_ALL)
+int kernel_threads_snapshot(KThread **out, int max);
 
 typedef struct KSharedMem {
     KObject obj;

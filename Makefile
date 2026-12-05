@@ -1,8 +1,8 @@
 # Recomp build (forked from LAS Recomp's Makefile; see UPSTREAM.md).
 #
-#   make mps                       the whole pipeline for Mario Party Superstars 1.1.x from your own extracted files:
+#   make goodjob                   the whole pipeline for Good Job! 1.0.0 from your own extracted files:
 #                                  set up the game files, recompile its modules and NROs to C, build (then `make run`)
-#   make <target>                  one step: setup | gen | all | run | runtime-objs | clean-gen (GAME=mps, the default)
+#   make <target>                  one step: setup | gen | all | run | runtime-objs | clean-gen (GAME=goodjob, the default)
 #
 # The shared runtime is runtime/ (kernel, IPC, services, NVN on Metal / Vulkan, platform layers) and the recompiler
 # is tools/. A game is games/<game>/: game.mk (identity, modules, dump layout) and its own glue code.
@@ -32,7 +32,7 @@ PLATFORM := macos
 ARCH     := $(patsubst arm64,aarch64,$(shell uname -m))
 endif
 
-GAME     ?= mps
+GAME     ?= goodjob
 GAMEDIR  := games/$(GAME)
 GAME_MOVIES := 1  # (runtime/hle/movie.c + FFmpeg: games whose code uses the movie library; game.mk may say 0)
 GAME_PACE := 1  # (vulkan/exec.c vk_pace_frame: slow frames reported to the game's GPU counters; game.mk may say 0)
@@ -78,7 +78,7 @@ B        := build/$(GAME)-$(TARGET)
 GENSIMD  := --simd asm
 else ifneq ($(TARGET),)
 ifeq ($(PLATFORM),macos)
-$(error macOS has no cross target - build it natively: make mps)
+$(error macOS has no cross target - build it natively: make goodjob)
 endif
 # zig cc / c++ for the target; the generated code depends only on the CPU's FP/SIMD lowering (asm on aarch64, C on
 # x86-64), so targets share it: generated/<game> (aarch64, as macOS) or generated/<game>-c (x86-64)
@@ -127,11 +127,13 @@ GAMEDEFS := -DGAME_TITLE_ID=$(GAME_TITLE_ID)ull -DGAME_ID='"$(GAME_ID)"' -DGAME_
 # The NSO modules in load order (game.mk may list subsdks between main and sdk): runtime/gamelib.h GAME_MODULES_X
 GAME_MODULES ?= main sdk
 GAMEDEFS += -D'GAME_MODULES_X=$(foreach m,$(GAME_MODULES),X($(m)))'
+# Each module's slot in the guest window (runtime/rt.h MODULE_BASE): 128 MB, room for Unity's 78 MB main
+MODULE_SLOT ?= 0x8000000
+GAMEDEFS += -DMODULE_SLOT=$(MODULE_SLOT)ull
 # The NROs the game loads at run time (nn::ro), a folder in $(GAMEFILES): game.mk GAME_NRO_DIR (none: no NROs)
 GAME_NRO_DIR ?=
 GAMEDEFS += $(if $(GAME_NRO_DIR),-DGAME_HAS_NROS -DGAME_NRO_DIR='"$(GAME_NRO_DIR)"')
 GAMEDEFS += -DGAME_PACE=$(strip $(GAME_PACE)) -DGAME_COUNTER='"$(strip $(GAME_COUNTER))"'
-
 ifneq ($(GUEST_ORIGIN),0x7000000000)
 GEN      := $(GEN)-$(GUEST_ORIGIN)
 B        := $(B)-$(GUEST_ORIGIN)
@@ -282,7 +284,7 @@ endif
 GAMELIB_SRCS := tools/gen.py tools/lifter.py tools/analyze.py tools/nso.py tools/passes.py tools/patches.py \
                 tools/simd_c.py tools/gamelib_entry.c $(GAME_HLE) $(wildcard $(GAME_PATCHES)) $(GAME_PATCH_DEPS) \
                 runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gen_nros.py
-GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS) $(GAME_MODULES) $(GAME_NRO_DIR)') | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
+GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS) $(GAME_MODULES) $(GAME_NRO_DIR) $(MODULE_SLOT)') | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
 # The generated C must come from the same generator and patches: `make gen` stamps $(GEN)/.gen-<GAMELIB_ID>. Built from
 # older generated code, a library carried the new id without the new patches (the iPad's game code was from
 # 2026-10-18: no OpenCourse World handshake, no relaxed checks), so a stale tree stops the build instead.
@@ -328,9 +330,16 @@ CXXFLAGS += $(if $(filter android,$(PLATFORM)),-fPIC)  # (Android: everything go
 
 all: $(EXE) $(if $(GEN_SRC),$(GAMELIB))
 
-$(B)/obj/%.o: $(GEN)/%.c runtime/cpu.h
+$(B)/obj/%.o: $(GEN)/%.c runtime/cpu.h runtime/simd.h runtime/simd_fp.h  # (cpu.h includes both)
 	@mkdir -p $(dir $@)
 	@$(CC) $(GENFLAGS) -c $< -o $@
+
+# GAMELIB_ID also comes from flags (GENFLAGS, MODULE_SLOT...), which make doesn't track: the objects that carry it depend
+# on a stamp named after it, so a new id rebuilds them (an exe and a library of different ids refuse each other)
+GAMELIB_STAMP := $(B)/.gamelib-id-$(GAMELIB_ID)
+$(GAMELIB_STAMP):
+	@mkdir -p $(B) && rm -f $(B)/.gamelib-id-* && touch $@
+$(B)/obj/tools/gamelib_entry.o $(B)/rt/gamelib.o $(B)/rt/gamebuild.o $(B)/rt/iosbuild.o: $(GAMELIB_STAMP)
 
 $(B)/obj/tools/gamelib_entry.o: tools/gamelib_entry.c $(GAMELIB_SRCS)
 	@mkdir -p $(dir $@)
@@ -455,7 +464,7 @@ gen:
 	$(if $(PY),,$(error run `make venv` first))
 	# module i at MODULE_BASE(i) (runtime/rt.h); the game's patches go to main
 	cd tools && i=0 && for m in $(GAME_MODULES); do \
-	    ../$(PY) gen.py $$m ../$(GAMEFILES)/exefs/$$m $$(printf '%#x' $$(($(GUEST_ORIGIN) + i * 0x4000000))) ../$(GEN)/$$m \
+	    ../$(PY) gen.py $$m ../$(GAMEFILES)/exefs/$$m $$(printf '%#x' $$(($(GUEST_ORIGIN) + i * $(MODULE_SLOT)))) ../$(GEN)/$$m \
 	        --hle ../$(GAME_HLE) $$([ $$m = main ] && echo '$(if $(wildcard $(GAME_PATCHES)),--patches ../$(GAME_PATCHES))') \
 	        $(GENSIMD) || exit 1; \
 	    i=$$((i + 1)); \
@@ -536,8 +545,8 @@ runtime-objs: $(RT_OBJ) $(MBEDTLS_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ)
 test-tools:
 	cd tools && ../$(PY) test_lift.py
 
-# One command: `make mps` = setup + gen + build. (Then `make run`.)
-mps:
+# One command: `make goodjob` = setup + gen + build. (Then `make run`.)
+goodjob:
 	$(MAKE) setup
 	$(MAKE) gen
 	$(MAKE) -j$(JOBS) all
@@ -624,4 +633,4 @@ build/test_shader_ahead: tools/test_shader_ahead.m runtime/nvn/shader_ahead.c ru
 build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h
 	clang -O1 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shaders.m runtime/nvn/maxwell/translate.c
 
-.PHONY: all venv setup gen clean-gen run gen-objs runtime-objs test-tools test-buildsync test-framegen test-ui test-bg-mute mps package embed-server app ios-kit app-macos apk install push-data
+.PHONY: all venv setup gen clean-gen run gen-objs runtime-objs test-tools test-buildsync test-framegen test-ui test-bg-mute goodjob package embed-server app ios-kit app-macos apk install push-data

@@ -211,6 +211,35 @@ SI int simd_fe_mode(uint64_t fpcr) {
     return m[(fpcr >> 22) & 3];
 }
 
+// The FPCR's rounding mode on the host, around the slow paths' operations. Nothing when it's round to nearest, the
+// host's own: FPCR.FZ alone (Unity sets it) took two fegetround / fesetround per FP op, and MinGW's reprogram the x87
+// and SSE units each time - half of Good Job!'s CPU time in its physics. Else, on x86-64, MXCSR's rounding bits (the
+// SSE the C runs on), elsewhere fenv. Returns what simd_round_leave restores.
+SI int simd_round_enter(uint64_t fpcr) {
+    if (!(fpcr & FPCR_RM)) return -1;
+#if defined(__x86_64__)
+    static const unsigned rc[4] = {0u << 13, 2u << 13, 1u << 13, 3u << 13};  // RN, RP (up), RM (down), RZ
+    unsigned old, v;
+    __asm__ volatile("stmxcsr %0" : "=m"(old) : : "memory");
+    v = (old & ~0x6000u) | rc[(fpcr >> 22) & 3];
+    __asm__ volatile("ldmxcsr %0" : : "m"(v) : "memory");
+    return (int)old;
+#else
+    int old = fegetround();
+    fesetround(simd_fe_mode(fpcr));
+    return old;
+#endif
+}
+SI void simd_round_leave(int old) {
+    if (old < 0) return;
+#if defined(__x86_64__)
+    unsigned v = (unsigned)old;
+    __asm__ volatile("ldmxcsr %0" : : "m"(v) : "memory");
+#else
+    fesetround(old);
+#endif
+}
+
 #define F s
 #define T float
 #define U uint32_t
@@ -265,11 +294,10 @@ SI double simd_s2d(Cpu *c, float x) {
 }
 SN float simd_d2s_slow(Cpu *c, double x) {
 #pragma STDC FENV_ACCESS ON
-    int old = fegetround();
-    fesetround(simd_fe_mode(c->fpcr));
+    int old = simd_round_enter(c->fpcr);
     volatile double vx = x;
     volatile float r = (float)vx;
-    fesetround(old);
+    simd_round_leave(old);
     return r;
 }
 SI float simd_d2s(Cpu *c, double x) {

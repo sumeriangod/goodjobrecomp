@@ -542,7 +542,76 @@ static DWORD WINAPI sample_thread(LPVOID p) {
     fprintf(stderr, "[sample] %llu samples -> build/samples.txt\n", (unsigned long long)n);
     return 0;
 }
+// LARECOMP_SAMPLE_ALL=<after s>:<for s> (dev): every guest thread, sampled every ~5 ms: where each one is - running the
+// game's code (by guest function), in the runtime or a system DLL, in a syscall (waiting, mostly) or waiting for its
+// console core (kernel.c "cores") - into build/samples_all.txt ("ms thread state place": state run / host / svc / core),
+// written out every 5 s (a game closed early keeps what was sampled). Sums by thread and function: a script over the file.
+// shortcut: a thread that ends and is freed between the snapshot and its sample is read after free; dev only.
+#include <pthread.h>
+
+#include "../kernel.h"
+const char *rt_host_fn_name(uint64_t pc, uint64_t *offset);  // runtime/dispatch.c
+typedef struct { uint32_t ms, tid; uint8_t state; uint64_t rip; } AllSample;  // state: 0 run, 2 svc, 3 core (1: host)
+static const char *const sample_state_names[] = {"run", "host", "svc", "core"};
+static void sample_all_write(FILE *f, AllSample *s, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        uint64_t off = 0, b;
+        const char *where = s[i].state == 0 ? rt_host_fn_name(s[i].rip, &off) : NULL;
+        if (s[i].state == 0 && !where) s[i].state = 1;  // (not the game's code: the runtime, a system DLL)
+        if (!where) where = sample_module(s[i].rip, &b), off = s[i].rip - b;
+        fprintf(f, "%u %u %s %s+%llx\n", s[i].ms, s[i].tid, sample_state_names[s[i].state], where, (unsigned long long)off);
+    }
+    fflush(f);
+}
+static DWORD WINAPI sample_all_thread(LPVOID p) {
+    double after = ((double *)p)[0], len = ((double *)p)[1];
+    free(p);
+    Sleep((DWORD)(after * 1000));
+    enum { N = 1 << 17, T = 128 };  // (written out every 5 s, so a game closed early keeps what was sampled)
+    AllSample *s = malloc(N * sizeof *s);
+    FILE *f = fopen("build/samples_all.txt", "w");
+    if (!s || !f) return 0;
+    size_t n = 0, total = 0;
+    KThread *th[T];
+    uint64_t t0 = plat_now_ns(), end = t0 + (uint64_t)(len * 1e9), flush_at = t0 + 5000000000ull;
+    LOG("[sample-all] sampling every guest thread for %.0f s -> build/samples_all.txt\n", len);
+    while (plat_now_ns() < end) {
+        int k = kernel_threads_snapshot(th, T);
+        for (int i = 0; i < k && n < N; i++) {
+            KThread *t = th[i];
+            HANDLE h = (HANDLE)pthread_gethandle(t->host);
+            if (!h) continue;
+            uint8_t st = (t->last_svc & 0x100) ? 2 : t->want_core ? 3 : 0;
+            if (SuspendThread(h) == (DWORD)-1) continue;
+            CONTEXT c = {.ContextFlags = CONTEXT_CONTROL};
+            if (GetThreadContext(h, &c))
+                s[n].ms = (uint32_t)((plat_now_ns() - t0) / 1000000), s[n].tid = (uint32_t)t->id, s[n].state = st, s[n].rip = c.Rip, n++;
+            ResumeThread(h);
+        }
+        if (plat_now_ns() >= flush_at || n + T >= N) {
+            sample_all_write(f, s, n);
+            total += n, n = 0;
+            flush_at = plat_now_ns() + 5000000000ull;
+        }
+        Sleep(5);  // (~70 threads: every 1 ms slowed the game)
+    }
+    sample_all_write(f, s, n);
+    fclose(f);
+    LOG("[sample-all] %llu samples -> build/samples_all.txt\n", (unsigned long long)(total + n));
+    free(s);
+    return 0;
+}
+
 void plat_sample_this_thread(void) {
+    static bool started_all;
+    const char *ea = getenv("LARECOMP_SAMPLE_ALL");
+    if (ea && !started_all) {
+        started_all = true;
+        double *a = calloc(2, sizeof *a);
+        a[1] = 60;
+        sscanf(ea, "%lf:%lf", &a[0], &a[1]);
+        CloseHandle(CreateThread(NULL, 0, sample_all_thread, a, 0, NULL));
+    }
     const char *e = getenv("LARECOMP_SAMPLE");
     static bool started;
     if (!e || started) return;

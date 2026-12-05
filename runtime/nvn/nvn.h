@@ -28,6 +28,7 @@ typedef struct NvnTexture {
     uint64_t stride;
     uint64_t addr;  // guest address of texel storage
     NvnPool *pool;
+    uint64_t pool_guest;  // the game's NVNmemoryPool (nvnTextureGetMemoryPool: Unity maps it to clear the texture)
     uint64_t pool_offset;
     void *backend;  // renderer-side texture
     uint64_t debug_id;
@@ -114,6 +115,7 @@ typedef struct {
     uint64_t callback, callback_data;
     bool recording;
     uint64_t guest;  // the guest NVNcommandBuffer*
+    NvnProgram *stage_prog[5];  // the program bound to each graphics stage (cmdbuf.c nvnCommandBufferBindProgram)
 } NvnCmdBuf;
 
 // One recorded command: header, the call's integer and float arguments, then copied data.

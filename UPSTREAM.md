@@ -1,6 +1,15 @@
 # Upstream projects
 
-This repository is **SMM2 Recomp**'s `recomp/` (the recompiler, the shared runtime and the build), taken at commit
+This repository is **MPS Recomp** (https://github.com/sumeriangod/mpsrecomp, at `44d9f68`, 2026-12-02) retargeted to
+*Good Job!* 1.0.0: `games/goodjob/` replaces `games/mps/`. The Unity parts of the runtime and the recompiler come from
+the **Graveyard Keeper recomp** (https://github.com/nydal91/graveyardkeeper2recomp, `46acc76`, MIT,
+`LICENSE-SavageWind`; the Savage Wind / LAS Recomp lineage, as ours): thread pausing for IL2CPP's garbage collector
+(`runtime/kernel.c` svcSetThreadActivity / svcGetThreadContext3), C++ exceptions (`runtime/hle/unwind.c`, the
+landing pads in `tools/analyze.py` and `tools/gen.py`), guest setjmp / longjmp (`runtime/hle/setjmp.c`), exclusive
+pairs (`tools/lifter.py`, `runtime/cpu.h`) and Unity's NULL program binds (`runtime/nvn/cmdbuf.c`). MPS Recomp's own
+account follows.
+
+MPS Recomp is **SMM2 Recomp**'s `recomp/` (the recompiler, the shared runtime and the build), taken at commit
 `d532a4f` (2026-11-18) and retargeted to *Mario Party Superstars* 1.1.x: `games/mps/` replaces `games/smm2/`, and the
 Super Mario Maker parts outside `recomp/` (course formats, simulator, server, docs) are left out. SMM2 Recomp is
 GPL-3.0-or-later, so this is too (`LICENSE`). SMM2 Recomp was itself a fork of **LAS Recomp**, retargeted from

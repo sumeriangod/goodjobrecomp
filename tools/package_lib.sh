@@ -10,22 +10,22 @@
 # usage: stage_common <dest> <target> <zig target>   (target: windows-x86_64 | linux-x86_64 | linux-aarch64 | macos-aarch64 | macos-x86_64)
 stage_common() {
     local dest=$1 target=$2 zt=$3
-    mkdir -p "$dest/tools/games/mps" "$dest/gamelib-src" "$dest/licenses"
+    mkdir -p "$dest/tools/games/goodjob" "$dest/gamelib-src" "$dest/licenses"
     # Python
     [ -d "build/python-$target" ] || tools/fetch_python.sh "$target"
     cp -R "build/python-$target" "$dest/python"
     find "$dest/python" -name '__pycache__' -type d -prune -exec rm -rf {} +
     # the recompiler and the setup scripts
     cp tools/gen.py tools/lifter.py tools/analyze.py tools/nso.py tools/passes.py tools/patches.py tools/simd_c.py tools/gen_nros.py "$dest/tools/"
-    cp games/mps/setup.py games/mps/versions.py "$dest/tools/games/mps/"  # (folders only: no keys, no hactool)
+    cp games/goodjob/setup.py games/goodjob/versions.py games/goodjob/unity_shaders.py "$dest/tools/games/goodjob/"  # (folders only: no keys, no hactool)
     # what the game code is compiled against (the same files GAMELIB_ID hashes)
     cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h runtime/game.h tools/gamelib_entry.c "$dest/gamelib-src/"
-    cp games/mps/hle_symbols.txt "$dest/gamelib-src/hle_symbols.txt"
-    if [ -f games/mps/patches.py ]; then cp games/mps/patches.py "$dest/gamelib-src/patches.py"; fi
+    cp games/goodjob/hle_symbols.txt "$dest/gamelib-src/hle_symbols.txt"
+    if [ -f games/goodjob/patches.py ]; then cp games/goodjob/patches.py "$dest/gamelib-src/patches.py"; fi
     # the compiler
     [ -d "build/zig-$zt" ] || ZIG_TARGET=$zt ZIG_OUT="build/zig-$zt" tools/fetch_zig.sh
     cp -R "build/zig-$zt" "$dest/zig"
-    cp games/mps/recomplauncher.json "$dest/"  # (Recomp Launcher's manifest: at the top, next to the program)
+    cp games/goodjob/recomplauncher.json "$dest/"  # (Recomp Launcher's manifest: at the top, next to the program)
     # licenses
     cp LICENSE "$dest/licenses/LICENSE-GPL-3.0.txt"
     cp LICENSE-LASRecomp "$dest/licenses/LICENSE-LASRecomp.txt"
@@ -70,29 +70,31 @@ stage_common() {
 write_readme() {
     local f=$1 target=$2 ver=$3 run data
     case "$target" in
-        windows-*) run='mpsrecomp.exe' data='this folder (keep it somewhere you can write to, e.g. Documents - not Program Files)' ;;
-        linux-*)   run='./mpsrecomp' data='~/.local/share/mpsrecomp' ;;
-        macos-*)   run='Mario Party Superstars.app' data='~/Library/Application Support/org.local.mpsrecomp' ;;
+        windows-*) run='goodjobrecomp.exe' data='this folder (keep it somewhere you can write to, e.g. Documents - not Program Files)' ;;
+        linux-*)   run='./goodjobrecomp' data='~/.local/share/goodjobrecomp' ;;
+        macos-*)   run='Good Job!.app' data='~/Library/Application Support/org.local.goodjobrecomp' ;;
     esac
     cat > "$f" <<EOF
-Mario Party Superstars (recompiled) $ver ($target)
+Good Job! (recompiled) $ver ($target)
 
-Mario Party Superstars 1.1.1 or 1.1.0, recompiled for your computer from YOUR OWN game. Nothing of the game is in
-this download: you bring your extracted game files, and the setup screen prepares everything from them, on your
-machine.
+Good Job! 1.0.0, recompiled for your computer from YOUR OWN game. Nothing of the game is in this download: you bring
+your extracted game files, and the setup screen prepares everything from them, on your machine.
 
 1. Start $run.
-2. The setup screen asks for a folder with your game's extracted ExeFS and RomFS, extracted with the update applied
-   (version 1.1.1, the update the console downloads, or 1.1.0; the game alone, 1.0.0, isn't enough).
-   NSP / XCI files aren't read: no keys or firmware are needed. Your computer's fonts stand in for the console's.
-3. Press "Set up and play". The first time it checks your files against the known versions, lays them out and
-   recompiles the game code (a few minutes to half an hour), then the game starts. Later starts go straight to the
-   game. The overlay menu (F1 / Esc) > Game files brings the setup back.
+2. The setup screen asks for a folder with your game's extracted ExeFS and RomFS (1.0.0, its only version).
+   NSP / XCI files aren't read: no keys or firmware are needed.
+3. Press "Set up and play". The first time it checks your files against the known version, lays them out, takes out
+   the game's shaders and recompiles the game code, then the game starts. Later starts go straight to the game.
+   The overlay menu (F1 / Esc) > Game files brings the setup back.
 
 Your saves, settings, the set-up game files and the logs are in $data.
 
 Keys: WASD stick, arrows d-pad, K/J/L/I = A/B/X/Y, Q/E = L/R, 1/3 = ZL/ZR, Enter = +, Backspace = -, F1 menu.
 Controllers work through SDL.
+
+Local co-op: with fewer controllers than it needs, choosing co-op opens "Connect controllers". Connect a second
+controller (each one is a player), or tick "Controllers start at player 2" there so the keyboard is player 1 and the
+controller player 2; then Continue. For playing alone, turn that option off again (menu F1 > Controls).
 EOF
     case "$target" in
         linux-*) cat >> "$f" <<EOF
@@ -111,13 +113,13 @@ EOF
 macOS 15 or newer, on Apple silicon or Intel (x86-64). The app isn't notarized: the first time, right-click it and choose Open (macOS
 then checks the whole app once, which can take a few minutes). If
 macOS still refuses it or the recompiler ("zig", "python3") is blocked, run once in Terminal:
-    xattr -dr com.apple.quarantine "/path/to/Mario Party Superstars.app"
+    xattr -dr com.apple.quarantine "/path/to/Good Job!.app"
 EOF
         ;;
     esac
     cat >> "$f" <<EOF
 
-Help and the source: this project's repository (README.md). Online play and local wireless aren't supported.
+Help and the source: this project's repository (README.md).
 EOF
     case "$target" in windows-*) sed -i.bak 's/$/\r/' "$f" && rm -f "$f.bak" ;; esac
 }

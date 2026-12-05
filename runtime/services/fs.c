@@ -405,7 +405,21 @@ const char *romfs_file_at(uint64_t off) {
     return NULL;
 }
 
+// The image range of the RomFS file whose path ends with `suffix` (false: none)
+bool romfs_file_range(const char *suffix, uint64_t *off, uint64_t *size) {
+    size_t sl = strlen(suffix);
+    for (int i = 0; i < rom_nfiles; i++) {
+        size_t pl = strlen(rom_files[i].path);
+        if (pl >= sl && !strcmp(rom_files[i].path + pl - sl, suffix)) {
+            *off = rom_files[i].off, *size = rom_files[i].size;
+            return true;
+        }
+    }
+    return false;
+}
+
 void romfs_file_read_hook(const char *path);
+void game_romfs_read_patch(uint8_t *dst, uint64_t size, uint64_t off);
 void shader_ahead_prefer(const char *rel);
 
 // ------------------------------------------------------------------ IStorage (raw RomFS image)
@@ -421,6 +435,7 @@ static void storage(Service *s, IpcReq *req, IpcResp *resp) {
         if (size > b->size) size = b->size;
         ssize_t n = romfs_read(st->fd, (uint8_t *)(uintptr_t)b->addr, size, off);
         if (n < 0) LOG("[fs] storage read failed at %llx: %s\n", off, strerror(errno));
+        if (n > 0) game_romfs_read_patch((uint8_t *)(uintptr_t)b->addr, (uint64_t)n, off);
         {
             const char *path = romfs_file_at(off);
             static const char *last;

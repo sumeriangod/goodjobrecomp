@@ -210,10 +210,54 @@ static CmdRec *record_copy(Cpu *c, uint32_t op, int arg, uint32_t len) {
 #define PLAIN(name, op) NVN(name) { Snap s = snap(c); record(c, op, 0, &s); }
 
 // ---- state binding
+// Programs per stage: Unity 2018 makes one NVNprogram per stage and binds them one at a time (BindProgram(vs, VERTEX),
+// BindProgram(fs, FRAGMENT)); Unity 6 binds one, then NULL to the stages it doesn't use. The backends draw with one
+// program (stages[0..5]), so each command buffer keeps the program bound to each graphics stage, and a bind records the
+// program of them all: the bound one itself when one program has them all (MPS, SMM2), else a composite of their stages
+// (made once per combination; the backends know programs by their code, not by the object).
+// shortcut: a composite copies its parts' stages when made, and a part whose shaders are set again keeps them stale
+// there (Unity sets each program's shaders once); make the table keyed by code addresses if a game does that.
+#define COMP_TAB 4096
+static struct { NvnProgram *part[5], *prog; } comp_tab[COMP_TAB];
+static pthread_mutex_t comp_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static NvnProgram *stages_program(NvnProgram *const part[5]) {
+    NvnProgram *one = NULL;
+    bool same = true;
+    for (int s = 0; s < 5; s++)
+        if (part[s]) {
+            if (!one) one = part[s];
+            else if (part[s] != one) same = false;
+        }
+    if (same) return one;  // (NULL: nothing bound)
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (int s = 0; s < 5; s++) { h ^= (uint64_t)(uintptr_t)part[s]; h *= 0x100000001B3ull; }
+    pthread_mutex_lock(&comp_lock);
+    uint32_t i = (uint32_t)(h ^ (h >> 29)) & (COMP_TAB - 1), n = 0;
+    while (comp_tab[i].prog && memcmp(comp_tab[i].part, part, sizeof comp_tab[i].part) && ++n < COMP_TAB) i = (i + 1) & (COMP_TAB - 1);
+    NvnProgram *p = n < COMP_TAB ? comp_tab[i].prog : NULL;
+    if (!p) {
+        p = calloc(1, sizeof *p);
+        for (int s = 0; s < 5; s++)
+            if (part[s]) p->stages[s] = part[s]->stages[s], p->stages[s].backend = NULL, p->stage_mask |= 1u << s;
+        if (n < COMP_TAB) memcpy(comp_tab[i].part, part, sizeof comp_tab[i].part), comp_tab[i].prog = p;  // (full: not kept)
+    }
+    pthread_mutex_unlock(&comp_lock);
+    return p;
+}
+
 NVN(nvnCommandBufferBindProgram) {
+    uint32_t mask = (uint32_t)c->x[2];  // NVNshaderStageBits: VERTEX 1, FRAGMENT 2, GEOMETRY 4, TESS_* 8 / 16, COMPUTE 32
+    NvnProgram *p = c->x[1] ? HOST(NvnProgram, c->x[1]) : NULL;
+    if (mask & 0x1F) {
+        NvnCmdBuf *cb = cb_of(c->x[0]);
+        for (int s = 0; s < 5; s++)
+            if (mask & (1u << s)) cb->stage_prog[s] = p && (p->stage_mask & (1u << s)) ? p : NULL;
+        p = stages_program(cb->stage_prog);
+    } else if (!p) return;  // (the compute stage unbound alone: nothing a draw uses)
     Snap s = snap(c);
     CmdRec *r = record(c, CMD_BIND_PROGRAM, 0, &s);
-    r->x[0] = (uint64_t)(uintptr_t)HOST(NvnProgram, s.x[1]);  // host program
+    r->x[0] = (uint64_t)(uintptr_t)p;  // host program (none: unbound)
 }
 NVN(nvnCommandBufferBindBlendState) { record_copy(c, CMD_BIND_BLEND, 1, 8); }
 NVN(nvnCommandBufferBindChannelMaskState) { record_copy(c, CMD_BIND_CHANNEL_MASK, 1, 4); }

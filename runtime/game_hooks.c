@@ -17,6 +17,8 @@
 // ---- frame / level (renderers): the current level's name, for logs and per-level render-target resets
 WEAK const char *game_level_name(void) { return ""; }
 WEAK void romfs_file_read_hook(const char *path) { (void)path; }
+// bytes just read from the RomFS image at `off` (services/fs.c IStorage Read): a game may change them as they load
+WEAK void game_romfs_read_patch(uint8_t *dst, uint64_t size, uint64_t off) { (void)dst, (void)size, (void)off; }
 // folders of files a game's mods generate, laid over the RomFS (and over RECOMP_MOD_DIR's: runtime/mods.c)
 WEAK const char *game_romfs_overlay(void) { return NULL; }
 WEAK int game_gamebanana_id(void) { return 0; }  // (runtime/gamebanana.h: none, no GameBanana list)

@@ -40,6 +40,9 @@ uint64_t plat_now_ns(void) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
+void plat_sleep_until_ns(uint64_t t) {
+    for (uint64_t now; (now = plat_now_ns()) < t;) usleep((useconds_t)((t - now) / 1000 + 1));
+}
 void plat_commit(uint64_t addr, uint64_t size) { (void)addr; (void)size; }
 void plat_print_backtrace(void) {}
 const char *plat_symbol(uint64_t pc, uint64_t *offset) { (void)pc; (void)offset; return NULL; }
@@ -266,7 +269,42 @@ static void self_lock_logged(void) {
     CHECK(n_self_lock_logs == 1, "%d 'already owns' log lines, expected 1", n_self_lock_logs);
 }
 
+// svcSetThreadActivity / svcGetThreadContext3, as IL2CPP's garbage collector uses them (nn::os::SuspendThread,
+// GetThreadContext): a paused thread makes no progress past its next syscall, its registers can be read, and it goes
+// on once resumed.
+static _Atomic int g_steps, g_stop;
+static void busy_thread(Cpu *c) {
+    c->x[19] = 0x1234;  // (a register the context must show)
+    while (!g_stop) {
+        g_steps++;
+        sleep_ns(c, 100000);  // (a syscall: a safe point)
+    }
+    g_done++;
+}
+
+static void pause_and_context(void) {
+    g_steps = g_stop = 0;
+    uint32_t h = start(busy_thread, 44, -1);
+    while (g_steps < 3) usleep(1000);
+    CHECK(svc(&g_host, 0x32, h, 1, 0, 0) == 0, "SetThreadActivity(pause)");
+    int at = g_steps;
+    usleep(30000);
+    CHECK(g_steps <= at + 1, "a paused thread went on: %d steps after the pause", g_steps - at);
+    static uint8_t ctx[0x320];
+    CHECK(svc(&g_host, 0x33, (uint64_t)(uintptr_t)ctx, h, 0, 0) == 0, "GetThreadContext3");
+    uint64_t x19;
+    memcpy(&x19, ctx + 19 * 8, 8);
+    CHECK(x19 == 0x1234, "context x19 = %llx, expected 1234", (unsigned long long)x19);
+    CHECK(svc(&g_host, 0x32, h, 0, 0, 0) == 0, "SetThreadActivity(resume)");
+    at = g_steps;
+    for (uint64_t end = plat_now_ns() + 500000000ull; g_steps < at + 3 && plat_now_ns() < end;) usleep(1000);
+    CHECK(g_steps >= at + 3, "a resumed thread doesn't go on (%d steps)", g_steps - at);
+    g_stop = 1;
+    await("pause_and_context", 1);
+}
+
 static const struct { const char *name; void (*fn)(void); } cases[] = {
+    {"pause_and_context", pause_and_context},
     {"timeout_returns_without_mutex", timeout_returns_without_mutex},
     {"signal_returns_with_mutex", signal_returns_with_mutex},
     {"signal_then_timeout", signal_then_timeout},
