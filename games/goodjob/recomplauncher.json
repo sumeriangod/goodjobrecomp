@@ -10,7 +10,8 @@
       "formats": [
         { "type": "file", "extensions": ["nsp", "xci"], "requires": ["keys"] },
         { "type": "folder" }
-      ]
+      ],
+      "check": { "ids": ["0100B0500FE4E000"] }
     },
     {
       "id": "keys",
