@@ -1,6 +1,6 @@
 # Good Job! Recomp
 
-<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+<p align="center"><a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
 
 A native Windows port (Linux in testing) of **Good Job!** (1.0.0, title 0100B0500FE4E000), made by **static recompilation**. The game's
 AArch64 code (Unity 2018.4 with all of its C# compiled in by IL2CPP) is translated to C ahead of time and compiled for
@@ -22,7 +22,7 @@ Nothing is emulated at run time.
 
 ## Play it
 
-There is no release yet: build it from source (see [Building](#building)). Then:
+There is no release yet: build the package from source (see [Building](#building)) and unpack it. Then:
 
 1. **Start `goodjobrecomp.exe`.**
 2. **Point it at your game files**: the **NSP or XCI** of Good Job! 1.0.0 (its only version) from your own copy, or
@@ -134,16 +134,25 @@ extraction from its Unity data, the HLE list and the launcher's text.
 
 ### What you need
 
-- Your extracted game files: the **ExeFS and RomFS of Good Job! 1.0.0**, in one folder
-- WSL (Ubuntu) or Linux, with `make`, `curl` and Python 3.12 or newer: the runtime is cross-compiled for Windows
-  with zig
-- About 3 GB of free disk space
+- WSL (Ubuntu) or Linux, with `make`, `curl` and Python 3.12 or newer: everything is cross-compiled with zig
+- Free disk space: about 1 GB for the package, about 4 GB for the development build (the game code's C and objects)
+- No game files for the package: its setup screen takes them on the player's machine. Only the development build
+  below reads them: the **ExeFS and RomFS of Good Job! 1.0.0**, extracted in one folder
 
-### Windows (cross-built from WSL / Linux)
+### Windows package (cross-built from WSL / Linux)
 
 ```sh
 tools/fetch_zig.sh && tools/fetch_deps.sh windows-x86_64                 # once: zig, SDL3 and shaderc for Windows
-make venv && make goodjob DUMP=<folder with exefs/ and romfs/>          # setup + gen + build from your files
+make TARGET=windows-x86_64 DEPS=build/deps-windows-x86_64 package       # dist/GoodJobRecomp-windows-x86_64.zip
+```
+
+That zip is what [Play it](#play-it) starts from: the program with its setup screen, Python, the recompiler, zig and
+hactool. Nothing of the game goes in.
+
+**Development build** from your extracted files, in the checkout:
+
+```sh
+make venv && make TARGET=windows-x86_64 DEPS=build/deps-windows-x86_64 goodjob DUMP=<folder with exefs/ and romfs/>
 ```
 
 Then copy `SDL3.dll`, `libshaderc_shared.dll` and `libiconv-2.dll` from `build/deps-windows-x86_64/bin` next to
@@ -153,7 +162,7 @@ Then copy `SDL3.dll`, `libshaderc_shared.dll` and `libiconv-2.dll` from `build/d
 ### Linux package (cross-built from WSL / Linux)
 
 ```sh
-tools/fetch_deps.sh linux-x86_64     # once, on Debian 13 or Ubuntu 25.04+: SDL3, Vulkan and shaderc from its -dev packages
+tools/fetch_zig.sh && tools/fetch_deps.sh linux-x86_64   # once, on Debian 13 or Ubuntu 25.04+: zig; SDL3, Vulkan and shaderc from its -dev packages
 make TARGET=linux-x86_64 DEPS=build/deps-linux-x86_64 package   # dist/GoodJobRecomp-linux-x86_64.tar.gz
 ```
 
