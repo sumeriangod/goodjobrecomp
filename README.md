@@ -1,11 +1,14 @@
 # Good Job! Recomp
 
-A native Windows port of **Good Job!** (1.0.0, title 0100B0500FE4E000), made by **static recompilation**. The game's
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
+A native Windows port (Linux in testing) of **Good Job!** (1.0.0, title 0100B0500FE4E000), made by **static recompilation**. The game's
 AArch64 code (Unity 2018.4 with all of its C# compiled in by IL2CPP) is translated to C ahead of time and compiled for
 your machine. A native runtime stands in for the Switch's system services, and the game's graphics run on Vulkan.
 Nothing is emulated at run time.
 
-- **No keys or firmware needed**: setup reads the game files you extracted yourself
+- **Your NSP / XCI, or the files you extracted**: setup opens an NSP / XCI with your console's prod.keys (it looks for
+  them on your computer), or reads an extracted folder with no keys at all; no firmware needed either way
 - **Shaders prepared before you play**: setup takes the game's shaders out of its Unity data, and the first start
   compiles them all, so effects don't stutter the first time they appear
 
@@ -14,19 +17,22 @@ Nothing is emulated at run time.
 > AI-written code.
 
 > **You need your own copy of the game.** This repository contains no code, assets, text, keys or recompiled output
-> from Good Job!. You point the program at your own extracted game files, and everything made from them is generated
-> on your machine.
+> from Good Job!. You point the program at your own game files, and everything made from them is generated on your
+> machine.
 
 ## Play it
 
 There is no release yet: build it from source (see [Building](#building)). Then:
 
 1. **Start `goodjobrecomp.exe`.**
-2. **Point it at your game files**: one folder with the **ExeFS and RomFS** of Good Job! 1.0.0 (its only version),
-   extracted from your own copy. NSP and XCI files aren't read, so no keys or firmware are needed. The version is
-   checked against the known files.
+2. **Point it at your game files**: the **NSP or XCI** of Good Job! 1.0.0 (its only version) from your own copy, or
+   one folder with its extracted **ExeFS and RomFS**. An NSP / XCI is opened with your console's **prod.keys**: setup
+   looks for them on your computer, or you choose the file. A folder needs no keys, and no firmware is needed either
+   way. The version is checked against the known files.
 3. **Set up and play.** The first time it lays out your files, takes out the game's shaders and recompiles the game
    code. Then the game starts, and later starts go straight to it.
+
+On Linux, start `./goodjobrecomp` from the Linux package instead: see [Linux and Steam Deck](#linux-and-steam-deck).
 
 **If something goes wrong,** attach `goodjobrecomp.log`, next to `goodjobrecomp.exe`. After a crash, the next start
 keeps the crashed session's log as `goodjobrecomp.previous.log`: attach that one.
@@ -68,24 +74,50 @@ The keys can be changed in the menu, under Controls.
   comes with your graphics driver. Install the latest driver from [NVIDIA](https://www.nvidia.com/drivers),
   [AMD](https://www.amd.com/support) or [Intel](https://www.intel.com/support). Remote Desktop and most virtual
   machines have no Vulkan driver: start the game on the PC itself.
-- **Setup says "a packed game".** It reads extracted folders only: extract the game's ExeFS and RomFS into one folder
-  and choose that folder.
+- **Setup says prod.keys doesn't open the game.** The keys must be dumped from your own console with a current
+  Lockpick_RCM. Or extract the game's ExeFS and RomFS yourself and choose that folder: it needs no keys.
+- **Setup says the file is compressed (NSZ / XCZ).** Decompress it to an NSP / XCI first.
 - **Setup says the game files are "version unknown" (with a build id).** They aren't Good Job! 1.0.0: report it with
   the build id the message shows.
-- **It runs at 30 fps.** That is the game's own frame rate on the Switch. For 60: F1 > Video > Frame rate, then
-  Quit > Restart the Game (the game's physics runs 60 times a second too, set as the game starts).
+- **It runs at 30 fps.** That is the game's own frame rate on the Switch. For 60: F1 > Video > Frame rate (it changes
+  right away).
 - **Anything else:** look at `goodjobrecomp.log` (and `goodjobrecomp.previous.log` after a crash).
 
 ## Status
 
-**Early development.** Windows only for now.
+**Early development.** Windows; Linux in testing.
 
 | Feature | Status |
 |---|---|
 | Title, intro, the game itself | Starts and plays; not played through yet |
 | Local co-op | See [Local co-op](#local-co-op); not tested yet |
-| Frame rate | 30 fps, as on the Switch, or 60 (physics too); not played through at 60 yet |
-| macOS, Linux, Android | The code paths come from the upstream projects; not built or tested for this game |
+| Frame rate | 30 fps, as on the Switch, or 60; the physics runs 60 times a second at both; not played through yet |
+| Linux (x86-64) | Builds; setup and the game code recompile work on a clean Ubuntu 24.04; the first level played in a VirtualBox VM (software Vulkan, 11 fps). Not tested on a real Linux PC |
+| Steam Deck | Not tested: see [Linux and Steam Deck](#linux-and-steam-deck) |
+| macOS, Android | The code paths come from the upstream projects; not built or tested for this game |
+
+## Linux and Steam Deck
+
+The Linux package (`GoodJobRecomp-linux-x86_64.tar.gz`, see [Building](#building)) works like the Windows one:
+unpack it, start `./goodjobrecomp`, point it at your NSP / XCI or extracted folder. SDL3, shaderc and hactool come
+with it. It needs a **Vulkan 1.3 driver** and **glibc 2.38 or newer** (Ubuntu 24.04, Debian 13, Fedora 39, Arch or
+newer). Your saves, settings, set-up files and `goodjobrecomp.log` are in `~/.local/share/goodjobrecomp`.
+
+**What has been tested:** on a clean Ubuntu 24.04, setup and the recompile of the game code (26 minutes, once); in a
+VirtualBox VM with Ubuntu 24.04, the game started and its first level played. A VM has no real Vulkan, so it ran on
+Mesa's software driver at 11 fps: the speed on a real Linux PC is **not tested yet**.
+
+**Steam Deck: not tested.** On paper it should work, but nobody has tried it:
+
+- its CPU (Zen 2) has AVX2, which the faster build of the game code uses;
+- its GPU is AMD, with Mesa's RADV Vulkan 1.3 driver. The runtime this project shares with MPS Recomp runs on Radeon
+  GPUs on Windows, but RADV is a different driver, so only a real test will tell;
+- Steam presents the Deck's controls as an Xbox-style controller, which the game reads;
+- SteamOS has to provide glibc 2.38 or newer: recent versions should, not checked;
+- the first start recompiles the game code there: about 4 GB of free space, probably the best part of an hour, once;
+- the screen is 16:10, so the 16:9 picture gets bars.
+
+Start it from Desktop Mode. If you try it, a report with `goodjobrecomp.log` is welcome.
 
 ## How it works
 
@@ -117,6 +149,16 @@ make venv && make goodjob DUMP=<folder with exefs/ and romfs/>          # setup 
 Then copy `SDL3.dll`, `libshaderc_shared.dll` and `libiconv-2.dll` from `build/deps-windows-x86_64/bin` next to
 `build/goodjob-windows-x86_64/goodjobrecomp.exe`. A checkout started in a folder that has `extracted/` (as
 `private/goodjob`) uses that folder as its data folder.
+
+### Linux package (cross-built from WSL / Linux)
+
+```sh
+tools/fetch_deps.sh linux-x86_64     # once, on Debian 13 or Ubuntu 25.04+: SDL3, Vulkan and shaderc from its -dev packages
+make TARGET=linux-x86_64 DEPS=build/deps-linux-x86_64 package   # dist/GoodJobRecomp-linux-x86_64.tar.gz
+```
+
+The package step also fetches the package's own Python and zig, and builds hactool from its pinned source
+(`tools/fetch_hactool.sh`). Nothing of the game goes in: the player's machine recompiles it on first start.
 
 ## Repository layout
 
