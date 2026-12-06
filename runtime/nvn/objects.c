@@ -775,8 +775,9 @@ static void display_pace(int interval) {
     static int off = -1;
     if (off < 0) off = getenv("RECOMP_NO_DISPLAY_PACE") != NULL;
     if (off || interval <= 0) return;
-    // (Video > Frame rate 60: Good Job!'s Unity asks for 2; as the game started, with its physics step)
-    if ((g_frame_rate_boot >= 0 ? g_frame_rate_boot : g_settings.frame_rate) && interval > 1) interval = 1;
+    // (Video > Frame rate 60: Good Job!'s Unity asks for 2; its physics steps 60 times a second at both settings,
+    // games/goodjob/physics_rate.c, so this follows the menu right away)
+    if (g_settings.frame_rate && interval > 1) interval = 1;
     const uint64_t vsync = 1000000000ull / 60;
     uint64_t now = plat_now_ns();
     if (next > now && next - now < 4 * vsync) {

@@ -757,7 +757,6 @@ extern "C" void renderer_get_scale(float *sx, float *sy);
 extern "C" int input_pad_family(void);  // runtime/hle/input.c
 extern "C" bool input_keyboard_prompts(void);
 extern "C" double output_scale_dynamic_factor(void);
-
 static void tab_display(void) {
     float scale = ImGui::GetFontSize() / 34;
     opt_begin("##video", scale);
@@ -821,6 +820,11 @@ static void tab_display(void) {
     opt_choice("Anti-aliasing", &g_settings.antialias, aa, 2, AA_OFF,
                "Smooths jagged edges of the game image before it is scaled to the window. SMAA: finds the edges and "
                "blends only along them, so textures stay sharp. Most useful at a lower internal resolution.");
+    static const char *fr[] = {"30 (as on the Switch)", "60"};
+    opt_choice("Frame rate", &g_settings.frame_rate, fr, 2, 0,
+               "The Switch version shows 30 frames a second. 60 shows the game twice as often, smoother; it needs about "
+               "twice the work from the computer. The game's physics runs 60 times a second at both, so this changes "
+               "right away.");
 #if defined(__APPLE__)
     static const char *fg[] = {"Off", "120 fps", "120 fps (replay)"};
     int nfg = 3;
@@ -828,17 +832,18 @@ static void tab_display(void) {
     static const char *fg[] = {"Off", "120 fps"};
     int nfg = 2;
 #endif
-    opt_choice("Frame generation", &g_settings.frame_gen, fg, nfg, FRAMEGEN_OFF,
-               "Adds a generated frame between each pair of real frames for 120 fps on 120 Hz displays (ProMotion, "
-               "high-refresh monitors). The game itself still runs at 60. Adds a little input lag; fast motion may show "
-               "small artifacts. Replay (experimental): the game draws the in-between frame itself, with everything "
-               "where it was half a frame earlier - no artifacts from guessing, but more work for the GPU. Does "
-               "nothing on a 60 Hz display.");
-    static const char *fr[] = {"30 (as on the Switch)", "60"};
-    opt_choice("Frame rate", &g_settings.frame_rate, fr, 2, 0,
-               "The Switch version runs at 30 frames a second. 60 shows the game twice as often, smoother, and runs its "
-               "physics 60 times a second too; it needs about twice the work from the computer. Applies when the game "
-               "starts (Quit tab: Restart the Game).");
+    const char *fgd = "Adds a generated frame between each pair of real frames for 120 fps on 120 Hz displays (ProMotion, "
+                      "high-refresh monitors). Needs Frame rate 60: the game itself still runs at 60. Adds a little input "
+                      "lag; fast motion may show small artifacts. Replay (experimental): the game draws the in-between "
+                      "frame itself, with everything where it was half a frame earlier - no artifacts from guessing, but "
+                      "more work for the GPU. Does nothing on a 60 Hz display.";
+    char fgdm[700];
+    if (!g_settings.frame_rate) {  // (framegen.c makes frames only between real ones 12-22 ms apart: a game at 60)
+        snprintf(fgdm, sizeof fgdm, "%s\n\nNot used at Frame rate 30: set Frame rate to 60 first.", fgd);
+        fgd = fgdm;
+        opt_disable_next();
+    }
+    opt_choice("Frame generation", &g_settings.frame_gen, fg, nfg, FRAMEGEN_OFF, fgd);
 
     // (no "Skip intro" row: MPS has no hook that reads it)
     opt_section("Shaders");

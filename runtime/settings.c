@@ -248,5 +248,4 @@ void settings_save(void) {
     fclose(f);
 }
 
-int g_frame_rate_boot = -1;
 bool settings_shader_prepare_before(void) { return g_settings.shader_prepare == SHADER_PREP_BEFORE; }  // (nvn/vulkan/ahead.c)

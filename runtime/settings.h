@@ -83,9 +83,6 @@ extern const char *const g_tunic_colours[N_TUNIC_COLOURS];
 extern const char *const g_heart_colours[N_HEART_COLOURS];
 
 extern Settings g_settings;
-// frame_rate as the running game started (-1: not known yet, frame_rate then): Good Job!'s physics step is set
-// as it loads (games/goodjob/physics_rate.c), so a change in the menu waits for the next start
-extern int g_frame_rate_boot;
 
 void settings_load(void);
 void settings_save(void);
