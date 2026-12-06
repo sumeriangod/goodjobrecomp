@@ -1,0 +1,4 @@
+# Shell scripts and makefiles keep LF on every checkout (core.autocrlf would give CRLF, which bash and make in WSL / Linux refuse)
+*.sh text eol=lf
+Makefile text eol=lf
+*.mk text eol=lf
