@@ -22,7 +22,8 @@ Nothing is emulated at run time.
 
 ## Play it
 
-There is no release yet: build the package from source (see [Building](#building)) and unpack it. Then:
+Download `GoodJobRecomp-windows-x86_64.zip` from the [latest release](https://github.com/sumeriangod/goodjobrecomp/releases/latest)
+and unpack it. Then:
 
 1. **Start `goodjobrecomp.exe`.**
 2. **Point it at your game files**: the **NSP or XCI** of Good Job! 1.0.0 (its only version) from your own copy, or
@@ -98,7 +99,7 @@ The keys can be changed in the menu, under Controls.
 
 ## Linux and Steam Deck
 
-The Linux package (`GoodJobRecomp-linux-x86_64.tar.gz`, see [Building](#building)) works like the Windows one:
+The Linux package (`GoodJobRecomp-linux-x86_64.tar.gz`, in the [latest release](https://github.com/sumeriangod/goodjobrecomp/releases/latest)) works like the Windows one:
 unpack it, start `./goodjobrecomp`, point it at your NSP / XCI or extracted folder. SDL3, shaderc and hactool come
 with it. It needs a **Vulkan 1.3 driver** and **glibc 2.38 or newer** (Ubuntu 24.04, Debian 13, Fedora 39, Arch or
 newer). Your saves, settings, set-up files and `goodjobrecomp.log` are in `~/.local/share/goodjobrecomp`.
