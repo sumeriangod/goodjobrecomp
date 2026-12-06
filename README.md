@@ -72,9 +72,12 @@ The keys can be changed in the menu, under Controls.
 ## Troubleshooting
 
 - **"vulkan-1.dll was not found", or "needs a graphics driver with Vulkan 1.3".** The game draws with Vulkan, which
-  comes with your graphics driver. Install the latest driver from [NVIDIA](https://www.nvidia.com/drivers),
-  [AMD](https://www.amd.com/support) or [Intel](https://www.intel.com/support). Remote Desktop and most virtual
-  machines have no Vulkan driver: start the game on the PC itself.
+  comes with your graphics driver. Install the latest driver from [NVIDIA](https://www.nvidia.com/drivers) or
+  [AMD](https://www.amd.com/support). Remote Desktop and most virtual machines have no Vulkan driver: start the game
+  on the PC itself.
+- **Intel graphics aren't supported**, neither Arc cards nor the graphics built into Intel processors. MPS Recomp,
+  which shares this project's graphics code, crashes on an Intel Arc as it starts, and Good Job! hasn't been tried on
+  one. A laptop that also has an NVIDIA or AMD GPU uses that one by itself.
 - **Setup says prod.keys doesn't open the game.** The keys must be dumped from your own console with a current
   Lockpick_RCM. Or extract the game's ExeFS and RomFS yourself and choose that folder: it needs no keys.
 - **Setup says the file is compressed (NSZ / XCZ).** Decompress it to an NSP / XCI first.
@@ -93,6 +96,7 @@ The keys can be changed in the menu, under Controls.
 | Title, intro, the game itself | Starts and plays; not played through yet |
 | Local co-op | Starts with two players, each one moving their own character (see [Local co-op](#local-co-op)); not played through yet |
 | Frame rate | 30 fps, as on the Switch, or 60: both tried; the physics runs 60 times a second at both |
+| Graphics cards | NVIDIA and AMD. Intel isn't supported (see [Troubleshooting](#troubleshooting)) |
 | Linux (x86-64) | Builds; setup and the game code recompile work on a clean Ubuntu 24.04; the first level played in a VirtualBox VM (software Vulkan, 11 fps). Not tested on a real Linux PC |
 | Steam Deck | Not tested: see [Linux and Steam Deck](#linux-and-steam-deck) |
 | macOS, Android | The code paths come from the upstream projects; not built or tested for this game |
@@ -101,8 +105,8 @@ The keys can be changed in the menu, under Controls.
 
 The Linux package (`GoodJobRecomp-linux-x86_64.tar.gz`, in the [latest release](https://github.com/sumeriangod/goodjobrecomp/releases/latest)) works like the Windows one:
 unpack it, start `./goodjobrecomp`, point it at your NSP / XCI or extracted folder. SDL3, shaderc and hactool come
-with it. It needs a **Vulkan 1.3 driver** and **glibc 2.38 or newer** (Ubuntu 24.04, Debian 13, Fedora 39, Arch or
-newer). Your saves, settings, set-up files and `goodjobrecomp.log` are in `~/.local/share/goodjobrecomp`.
+with it. It needs an NVIDIA or AMD GPU with a **Vulkan 1.3 driver** (Intel isn't supported) and **glibc 2.38 or
+newer** (Ubuntu 24.04, Debian 13, Fedora 39, Arch or newer). Your saves, settings, set-up files and `goodjobrecomp.log` are in `~/.local/share/goodjobrecomp`.
 
 **What has been tested:** on a clean Ubuntu 24.04, setup and the recompile of the game code (26 minutes, once); in a
 VirtualBox VM with Ubuntu 24.04, the game started and its first level played. A VM has no real Vulkan, so it ran on

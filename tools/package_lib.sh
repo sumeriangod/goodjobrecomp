@@ -118,14 +118,15 @@ EOF
     case "$target" in
         linux-*) cat >> "$f" <<EOF
 
-Linux needs a Vulkan 1.3 driver from your distribution (e.g. sudo apt install mesa-vulkan-drivers) and glibc 2.38
-or newer (Ubuntu 24.04, Debian 13, Fedora 39, Arch or newer; SDL3 comes with this package). x86-64 needs a CPU with
-x86-64-v2 (AVX2 used when available).
+Linux needs an NVIDIA or AMD GPU with a Vulkan 1.3 driver from your distribution (e.g. sudo apt install
+mesa-vulkan-drivers) and glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39, Arch or newer; SDL3 comes with this
+package). x86-64 needs a CPU with x86-64-v2 (AVX2 used when available). Intel graphics aren't supported.
 EOF
         ;;
         windows-*) cat >> "$f" <<EOF
 
-Windows 10 / 11, 64-bit, a CPU with x86-64-v2 (AVX2 used when available) and a graphics driver with Vulkan 1.3.
+Windows 10 / 11, 64-bit, a CPU with x86-64-v2 (AVX2 used when available) and an NVIDIA or AMD graphics card with a
+Vulkan 1.3 driver. Intel graphics aren't supported.
 EOF
         ;;
         macos-*) cat >> "$f" <<EOF

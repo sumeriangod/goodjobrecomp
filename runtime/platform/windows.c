@@ -193,13 +193,13 @@ static void require_vulkan(void) {
         "Install the latest driver for your graphics card:\n"
         "    NVIDIA: nvidia.com/drivers\n"
         "    AMD: amd.com/support\n"
-        "    Intel: intel.com/support (Intel Driver & Support Assistant)\n\n"
+        "Intel graphics aren't supported.\n\n"
         "The driver from Windows Update or the PC maker is often too old. Remote Desktop and most virtual machines have "
         "no Vulkan driver: start the game on the PC itself.\n\n"
         "Open the help page?",
         GAME_TITLE, MB_ICONERROR | MB_YESNO);
     if (r == IDYES)
-        ShellExecuteA(NULL, "open", "https://github.com/smm2recomp/smm2recomp#troubleshooting", NULL, NULL, SW_SHOWNORMAL);
+        ShellExecuteA(NULL, "open", "https://github.com/sumeriangod/goodjobrecomp#troubleshooting", NULL, NULL, SW_SHOWNORMAL);
     ExitProcess(1);
 }
 
@@ -226,12 +226,12 @@ void plat_fatal_notice(void) {
             snprintf(text, sizeof text, GAME_TITLE " stopped because of an error:\n\n%.600s", line);
             if (strstr(line, "device lost")) {  // (the GPU stopped mid-game: not a missing driver, issue #37)
                 size_t l = strlen(text);
-                snprintf(text + l, sizeof text - l, "\n\nThe graphics driver stopped the game. Please report it on GitHub "
-                         "with the log below and what you were doing.");
+                snprintf(text + l, sizeof text - l, "\n\nThe graphics driver stopped the game. Intel graphics aren't "
+                         "supported; on NVIDIA or AMD, please report it on GitHub with the log below and what you were doing.");
             } else if (strstr(line, "Vulkan") || strstr(line, "VK_") || strstr(line, "vk")) {
                 size_t l = strlen(text);
-                snprintf(text + l, sizeof text - l, "\n\n" GAME_TITLE " needs a graphics driver with Vulkan 1.3: install the "
-                         "latest driver for your GPU (NVIDIA, AMD or Intel).");
+                snprintf(text + l, sizeof text - l, "\n\n" GAME_TITLE " needs an NVIDIA or AMD graphics card with a Vulkan "
+                         "1.3 driver: install the latest driver for it. Intel graphics aren't supported.");
             }
         }
     }
