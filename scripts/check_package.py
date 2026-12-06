@@ -9,11 +9,11 @@ release workflow runs it again on the files it uploads.
     check_package.py <folder | .zip | .tar.gz | .app> ...
 
 What it looks for, per file:
-  - names and folders a set-up data folder has (extracted/, exefs/, romfs/, fonts/*.bfttf, sysdata/, mpsgame.*,
+  - names and folders a set-up data folder has (extracted/, exefs/, romfs/, fonts/*.bfttf, sysdata/, goodjobgame.*,
     prod.keys, setup.json, launcher.ini, generated chunks main_000.c / sdk_table.c / nro_*_000.c)
   - the magic bytes of Switch / Wii U containers, executables and assets (scripts/check_no_proprietary.py's list,
     without the host executable formats a package is made of)
-  - the SHA-256 of the known ExeFS files (games/mps/versions.py: hashes of the player's own files)
+  - the SHA-256 of the known ExeFS files (games/goodjob/versions.py: hashes of the player's own files)
   - lines shaped like console keys; text that looks like recompiled game code
   - a runtime executable with recompiled game functions linked in
 
@@ -33,7 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts'))
-sys.path.insert(0, str(ROOT / 'games' / 'mps'))
+sys.path.insert(0, str(ROOT / 'games' / 'goodjob'))
 import check_no_proprietary as cnp  # noqa: E402
 import versions  # noqa: E402
 
@@ -46,9 +46,9 @@ CERT_EXTENSIONS = {'.pem', '.key', '.crt', '.der', '.p12', '.pfx', '.csr'}
 KNOWN_SHA256 = {h: f'the v{v} ExeFS file "{n}"' for v, files in versions.EXEFS_SHA256.items() for n, h in files.items()}
 DATA_DIRS = {'extracted', 'exefs', 'romfs', 'sysdata', 'private', 'generated', 'mods-generated', '.gamebuild', 'save',
              'cache'}
-DATA_FILES = {'prod.keys', 'title.keys', 'dev.keys', 'setup.json', 'launcher.ini', 'larecomp.ini', 'mps.ini',
+DATA_FILES = {'prod.keys', 'title.keys', 'dev.keys', 'setup.json', 'launcher.ini', 'larecomp.ini', 'goodjob.ini',
               'main.npdm'}
-GAMELIB = re.compile(r'^mpsgame\.(dylib|dll|so|pdb)(\.id)?$|^lasgame\.')
+GAMELIB = re.compile(r'^goodjobgame\.(dylib|dll|so|pdb)(\.id)?$|^lasgame\.')
 GEN_CHUNK = re.compile(r'^(main|sdk|subsdk\d|nro_\w+)_(\d{3}|table)\.c$')
 GUEST_FN = re.compile(rb'f_7[0-9a-f]{9}\b')  # (recompiled functions are named by guest address: f_71xxxxxxxx)
 # what the launcher's recompile reads from gamelib-src/ (runtime/gamebuild.c)
@@ -116,7 +116,7 @@ def check_member(rel: str, size: int, read) -> list[str]:
             if len(cnp.ASM_LINE.findall(text)) > cnp.ASM_LIMIT and not in_python and suffix not in {'.zig', '.s'}:
                 problems.append('looks like AArch64 disassembly')
     # the runtime itself: no recompiled game functions linked in (they're built on the player's machine)
-    if re.fullmatch(r'mpsrecomp(\.exe)?', name) and size <= HASH_LIMIT:
+    if re.fullmatch(r'goodjobrecomp(\.exe)?', name) and size <= HASH_LIMIT:
         n = len(GUEST_FN.findall(blob()))
         if n > 100:
             problems.append(f'the runtime has {n} recompiled game functions in it')

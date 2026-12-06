@@ -17,7 +17,16 @@ stage_common() {
     find "$dest/python" -name '__pycache__' -type d -prune -exec rm -rf {} +
     # the recompiler and the setup scripts
     cp tools/gen.py tools/lifter.py tools/analyze.py tools/nso.py tools/passes.py tools/patches.py tools/simd_c.py tools/gen_nros.py "$dest/tools/"
-    cp games/goodjob/setup.py games/goodjob/versions.py games/goodjob/unity_shaders.py "$dest/tools/games/goodjob/"  # (folders only: no keys, no hactool)
+    cp games/goodjob/setup.py games/goodjob/versions.py games/goodjob/unity_shaders.py "$dest/tools/games/goodjob/"
+    # hactool: setup.py opens the player's NSP / XCI with it and their prod.keys (Windows: the official release; Linux:
+    # built from its source; none for macOS yet: tools/fetch_hactool.sh)
+    case "$target" in windows-*|linux-*)
+        local hx=hactool$(case "$target" in windows-*) echo .exe ;; esac)
+        [ -f "build/hactool-$target/$hx" ] || tools/fetch_hactool.sh "$target"
+        mkdir -p "$dest/hactool"
+        cp "build/hactool-$target/$hx" "$dest/hactool/"
+        cp "build/hactool-$target/LICENSE" "$dest/licenses/LICENSE-hactool.txt" ;;
+    esac
     # what the game code is compiled against (the same files GAMELIB_ID hashes)
     cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h runtime/game.h tools/gamelib_entry.c "$dest/gamelib-src/"
     cp games/goodjob/hle_symbols.txt "$dest/gamelib-src/hle_symbols.txt"
@@ -47,6 +56,10 @@ stage_common() {
         echo "- bcdec (built in: BC texture decoding where the GPU lacks it): MIT / Unlicense, licenses/LICENSE-bcdec.txt"
         echo "- Ryujinx (parts of the runtime follow or port it: audio, shader decoding, some system services): MIT, licenses/LICENSE-Ryujinx.txt"
         echo "- Press Start 2P (built in: the overlay menu's NES theme font): SIL Open Font License 1.1, licenses/OFL-PressStart2P.txt"
+        case "$target" in windows-*|linux-*)
+            echo "- hactool 1.4.0 (hactool/, opens your NSP / XCI with your prod.keys): ISC, licenses/LICENSE-hactool.txt"
+            echo "  (source: https://github.com/SciresM/hactool$(case "$target" in linux-*) echo '; built from it, unmodified' ;; esac))" ;;
+        esac
         echo "- zig (zig/, the compiler the game code is built with): MIT, zig/LICENSE; its clang / lld: Apache-2.0 with"
         echo "  LLVM exception (licenses/Apache-2.0.txt)"
         echo "- Python 3.12 (python/, python-build-standalone): PSF License and its components' own: python/README-LICENSES.txt"
@@ -58,8 +71,9 @@ stage_common() {
             echo "- shaderc, glslang, SPIRV-Tools (libshaderc_shared.dll): Apache-2.0 / BSD-3-Clause, licenses/Apache-2.0.txt"
             echo "- libiconv (libiconv-2.dll, used by SDL3): LGPL-2.1, an unmodified MSYS2 build (source: https://www.gnu.org/software/libiconv/)" ;;
         linux-*)
-            echo "- shaderc, glslang, SPIRV-Tools (lib/libshaderc.so.1, Debian's build): Apache-2.0 / BSD-3-Clause, licenses/Apache-2.0.txt"
-            echo "- SDL3 and the Vulkan loader come from your distribution (not included)" ;;
+            echo "- shaderc, glslang, SPIRV-Tools (lib/libshaderc.so.1, a Debian / Ubuntu build): Apache-2.0 / BSD-3-Clause, licenses/Apache-2.0.txt"
+            echo "- SDL3 (lib/libSDL3.so.0): zlib license, licenses/LICENSE-SDL3.txt"
+            echo "- The Vulkan loader comes from your distribution (not included)" ;;
         macos-*)
             echo "- SDL3 (Contents/Frameworks/libSDL3.0.dylib): zlib license, licenses/LICENSE-SDL3.txt" ;;
         esac
@@ -81,8 +95,13 @@ Good Job! 1.0.0, recompiled for your computer from YOUR OWN game. Nothing of the
 your extracted game files, and the setup screen prepares everything from them, on your machine.
 
 1. Start $run.
-2. The setup screen asks for a folder with your game's extracted ExeFS and RomFS (1.0.0, its only version).
-   NSP / XCI files aren't read: no keys or firmware are needed.
+$(case "$target" in
+         windows-*|linux-*) echo "2. The setup screen asks for your game (1.0.0, its only version): its NSP or XCI, opened with your
+   console's prod.keys (looked for on this computer), or a folder with its extracted ExeFS and RomFS. No firmware is
+   needed." ;;
+         *) echo "2. The setup screen asks for a folder with your game's extracted ExeFS and RomFS (1.0.0, its only version).
+   NSP / XCI files aren't read here yet: no keys or firmware are needed." ;;
+       esac)
 3. Press "Set up and play". The first time it checks your files against the known version, lays them out, takes out
    the game's shaders and recompiles the game code, then the game starts. Later starts go straight to the game.
    The overlay menu (F1 / Esc) > Game files brings the setup back.
@@ -99,8 +118,9 @@ EOF
     case "$target" in
         linux-*) cat >> "$f" <<EOF
 
-Linux needs SDL3 3.2 or newer and a Vulkan 1.3 driver from your distribution (Debian 13, Ubuntu 25.04, Fedora 41,
-Arch or newer: e.g. sudo apt install libsdl3-0 mesa-vulkan-drivers). x86-64 needs a CPU with x86-64-v2 (AVX2 used when available).
+Linux needs a Vulkan 1.3 driver from your distribution (e.g. sudo apt install mesa-vulkan-drivers) and glibc 2.38
+or newer (Ubuntu 24.04, Debian 13, Fedora 39, Arch or newer; SDL3 comes with this package). x86-64 needs a CPU with
+x86-64-v2 (AVX2 used when available).
 EOF
         ;;
         windows-*) cat >> "$f" <<EOF

@@ -7,7 +7,8 @@
 #   <game id>recomp[.exe]   the runtime
 #   <game id>recomp.dll.a   (Windows) its import library: the game code DLL links against the exe
 #   *.dll                   (Windows) SDL3 + libiconv, shaderc (Vulkan itself comes with the graphics driver)
-#   lib/libshaderc.so.1     (Linux) shaderc; SDL3 and the Vulkan loader come from the distribution
+#   lib/                    (Linux) libshaderc.so.1 and libSDL3.so.0 (+ licenses/LICENSE-SDL3.txt); the Vulkan
+#                           loader comes from the distribution
 #   python/ tools/ gamelib-src/ zig/ licenses/ THIRD-PARTY.txt (tools/package_lib.sh)
 #   README.txt              what to do; the full text is the repository's README.md
 # The package is checked for game content (scripts/check_package.py) before it is archived.
@@ -19,7 +20,7 @@ VERSION=${RECOMP_VERSION:-$(git describe --tags --match 'v[0-9]*' 2>/dev/null ||
 OS=${TARGET%%-*}
 EXE=$B/${ID}recomp$([ "$OS" = windows ] && echo .exe || true)
 [ -f "$EXE" ] || { echo "no $EXE: make TARGET=$TARGET all first"; exit 1; }
-NAME="MPSRecomp-$TARGET"
+NAME="GoodJobRecomp-$TARGET"
 OUT=dist/$NAME
 rm -rf "$OUT" "dist/$NAME.zip" "dist/$NAME.tar.gz"
 mkdir -p "$OUT"
@@ -27,20 +28,23 @@ cp "$EXE" "$OUT/"
 if [ "$OS" = windows ]; then
     cp "$B/${ID}recomp.dll.a" "$OUT/"
     for d in SDL3.dll libiconv-2.dll libshaderc_shared.dll; do cp "$DEPS/bin/$d" "$OUT/"; done
-    cp docs/branding/app-icon.ico "$OUT/MPSRecomp.ico"  # (also in the exe: runtime/platform/windows.rc)
+    cp docs/branding/app-icon.ico "$OUT/GoodJobRecomp.ico"  # (also in the exe: runtime/platform/windows.rc)
 else
-    mkdir -p "$OUT/lib"
+    # shaderc, and SDL3 (LTS distributions such as Ubuntu 24.04 have none): the exe looks in lib/ first ($ORIGIN/lib)
+    mkdir -p "$OUT/lib" "$OUT/licenses"
     cp -L "$DEPS/lib/libshaderc.so" "$OUT/lib/libshaderc.so.1"
+    cp -L "$DEPS/lib/libSDL3.so" "$OUT/lib/libSDL3.so.0"
+    cp "$DEPS/LICENSE-SDL3.txt" "$OUT/licenses/LICENSE-SDL3.txt"
     # the app icon and a menu entry: install-desktop-entry.sh writes it to ~/.local/share/applications with this
     # folder's absolute paths (a .desktop file can't name files relative to itself)
-    cp docs/branding/app-icon-256.png "$OUT/mpsrecomp.png"
-    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Mario Party Superstars' \
-        'Comment=Mario Party Superstars, recompiled from your own dump' 'Exec=@DIR@/mpsrecomp' 'Path=@DIR@' \
-        'Icon=@DIR@/mpsrecomp.png' 'Terminal=false' 'Categories=Game;' > "$OUT/mpsrecomp.desktop"
-    printf '%s\n' '#!/bin/sh' '# Adds Mario Party Superstars to the desktop menu (with its icon), pointing at this folder' 'set -e' \
+    cp docs/branding/app-icon-256.png "$OUT/${ID}recomp.png"
+    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Good Job!' \
+        'Comment=Good Job!, recompiled from your own game' "Exec=@DIR@/${ID}recomp" 'Path=@DIR@' \
+        "Icon=@DIR@/${ID}recomp.png" 'Terminal=false' 'Categories=Game;' > "$OUT/${ID}recomp.desktop"
+    printf '%s\n' '#!/bin/sh' '# Adds Good Job! to the desktop menu (with its icon), pointing at this folder' 'set -e' \
         'dir=$(cd "$(dirname "$0")" && pwd)' 'mkdir -p "$HOME/.local/share/applications"' \
-        'sed "s|@DIR@|$dir|g" "$dir/mpsrecomp.desktop" > "$HOME/.local/share/applications/mpsrecomp.desktop"' \
-        'echo "Added: $HOME/.local/share/applications/mpsrecomp.desktop"' > "$OUT/install-desktop-entry.sh"
+        "sed \"s|@DIR@|\$dir|g\" \"\$dir/${ID}recomp.desktop\" > \"\$HOME/.local/share/applications/${ID}recomp.desktop\"" \
+        "echo \"Added: \$HOME/.local/share/applications/${ID}recomp.desktop\"" > "$OUT/install-desktop-entry.sh"
     chmod +x "$OUT/install-desktop-entry.sh"
 fi
 ZT=$([ "$TARGET" = windows-x86_64 ] && echo x86_64-windows || echo "${TARGET#*-}-linux")

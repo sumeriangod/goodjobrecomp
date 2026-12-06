@@ -54,6 +54,7 @@ linux-x86_64|linux-aarch64)
         [ -e "$s" ] || { echo "/usr/lib/$T/$l is missing (apt install the -dev packages for ${T%%-*})"; exit 1; }
         cp -L "$s" "$OUT/lib/$l"
     done
+    cp /usr/share/doc/libsdl3-0/copyright "$OUT/LICENSE-SDL3.txt"  # (the package ships lib/libSDL3.so.0)
     ;;
 *) echo "fetch_deps.sh: no target $TARGET"; exit 1 ;;
 esac
