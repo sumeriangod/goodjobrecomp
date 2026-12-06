@@ -90,8 +90,8 @@ The keys can be changed in the menu, under Controls.
 | Feature | Status |
 |---|---|
 | Title, intro, the game itself | Starts and plays; not played through yet |
-| Local co-op | See [Local co-op](#local-co-op); not tested yet |
-| Frame rate | 30 fps, as on the Switch, or 60; the physics runs 60 times a second at both; not played through yet |
+| Local co-op | Starts with two players, each one moving their own character (see [Local co-op](#local-co-op)); not played through yet |
+| Frame rate | 30 fps, as on the Switch, or 60: both tried; the physics runs 60 times a second at both |
 | Linux (x86-64) | Builds; setup and the game code recompile work on a clean Ubuntu 24.04; the first level played in a VirtualBox VM (software Vulkan, 11 fps). Not tested on a real Linux PC |
 | Steam Deck | Not tested: see [Linux and Steam Deck](#linux-and-steam-deck) |
 | macOS, Android | The code paths come from the upstream projects; not built or tested for this game |
