@@ -14,6 +14,8 @@ typedef struct {
     // Only folders of the extracted ExeFS / RomFS, never NSP / XCI: no keys, firmware or hactool. The computer's fonts
     // stand in for the console's (hle/pl.c) and an empty NgWord2 for its word filter (services/fs.c)
     bool extracted_only;
+    // NSP / XCI (with the player's prod.keys) as well as folders, but no firmware: the computer's fonts as above
+    bool no_firmware;
     // (or NULL) more versions it takes: their main build id prefix and name in pairs, then NULL
     const char *const *more_versions;
 } LauncherGame;

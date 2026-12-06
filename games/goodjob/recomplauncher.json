@@ -6,16 +6,26 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Good Job! (1.0.0): a folder with its extracted ExeFS and RomFS",
-      "formats": [{ "type": "folder" }]
+      "label": "Good Job! (1.0.0): its NSP or XCI, or a folder with its extracted ExeFS and RomFS",
+      "formats": [
+        { "type": "file", "extensions": ["nsp", "xci"], "requires": ["keys"] },
+        { "type": "folder" }
+      ]
+    },
+    {
+      "id": "keys",
+      "label": "Your console's prod.keys (opens the NSP / XCI)",
+      "shared": "switch.prod-keys",
+      "role": "key",
+      "optional": false
     }
   ],
   "prepare": {
     "label": "Recompile the game code",
     "program": ["goodjobrecomp.exe", "goodjobrecomp"],
-    "args": ["--prepare", "{input:game}"],
+    "args": ["--prepare", "{input:game}", "--keys={input:keys}"],
     "env": { "LARECOMP_DATA_ROOT": "{data}" },
-    "done": ["{data}/extracted/exefs/main", "{data}/extracted/goodjobgame.dll"]
+    "done": ["{data}/extracted/exefs/main", "{data}/extracted/prepared"]
   },
   "start": {
     "program": ["goodjobrecomp.exe", "goodjobrecomp"],

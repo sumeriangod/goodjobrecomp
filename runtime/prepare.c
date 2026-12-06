@@ -1,8 +1,12 @@
-// <exe> --prepare <game folder>: the setup screen's work without a window, for a launcher that runs a setup step before
-// Play (Recomp Launcher's "prepare": games/<game>/recomplauncher.json). It lays out the player's files in the data
+// <exe> --prepare <game> [--keys=<prod.keys>]: the setup screen's work without a window, for a launcher that runs a
+// setup step before Play (Recomp Launcher's "prepare": games/<game>/recomplauncher.json). The game is a folder of
+// extracted files, or an NSP / XCI opened with the player's prod.keys (the launcher's shared one, else looked for on
+// this computer: rt_find_prod_keys) and the hactool next to the program. It lays out the player's files in the data
 // folder (games/<game>/setup.py with --no-symlinks: the RomFS is hard-linked or copied, so Play works without the chosen
 // folder), then builds the game code there. Progress goes to stdout as "progress <0..1> <text>"; on failure the reason
 // is printed last and the exit code is 1. A game code library that is already current: "progress 1 Already built".
+// Finished, it leaves extracted/prepared (removed when it starts): the file Recomp Launcher's "done" names, the same on
+// every system (the game code library is .dll, .so or .dylib).
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +19,7 @@
 #include "paths.h"
 #include "platform.h"
 #include "rt.h"
+#include "ui/launcher_game.h"
 
 #ifdef _WIN32
 #define SEP "\\"
@@ -36,8 +41,13 @@ static int fail(const char *what, const char *hint) {
 }
 
 // setup.py, its "@" lines turned into progress lines (0..0.1); the error it gives, if any, in err ("what\thint")
-static int run_setup(const char *python, const char *script, const char *game, const char *log, char *err, size_t n) {
-    const char *argv[] = {python, script, "--source", game, "--out", "extracted", "--no-symlinks", NULL};
+static int run_setup(const char *python, const char *script, const char *game, const char *keys, const char *hactool,
+                     const char *log, char *err, size_t n) {
+    const char *argv[12] = {python, script, "--source", game, "--out", "extracted", "--no-symlinks"};
+    int a = 7;
+    if (keys && *keys) argv[a++] = "--keys", argv[a++] = keys;
+    if (hactool && *hactool) argv[a++] = "--hactool", argv[a++] = hactool;
+    argv[a] = NULL;
     PlatProc p = plat_spawn(argv, log, false);
     if (!p) return -1;
     char step[256] = "Checking your game files", line[1024];
@@ -71,26 +81,47 @@ static void build_progress(double f, const char *step) {
     say(0.1 + 0.9 * f, step);
 }
 
-int prepare_cli(const char *game) {
-    char python[1100], script[1100], log[1200], err[1024] = "";
+#define PREPARED "extracted" SEP "prepared"
+
+static int finished(const char *text) {
+    FILE *f = fopen(PREPARED, "w");
+    if (!f || fputs("prepared\n", f) < 0 || fclose(f) != 0)
+        return fail("The data folder can't be written to.", "Free some disk space, then try again.");
+    say(1, text);
+    return 0;
+}
+
+static bool ends_with_ci(const char *s, const char *end) {
+    size_t a = strlen(s), b = strlen(end);
+    return a >= b && !SDL_strcasecmp(s + a - b, end);
+}
+
+int prepare_cli(const char *game, const char *keys) {
+    char python[1100], script[1100], log[1200], err[1024] = "", found[1100], hactool[1100] = "";
     if (!gamebuild_python(python, sizeof python) ||
         !rt_resource("tools" SEP "games" SEP GAME_ID SEP "setup.py", "games/" GAME_ID "/setup.py", script, sizeof script))
         return fail("The setup tools aren't there.", "Download " GAME_TITLE " again and unpack all of it.");
     mkdir("logs", 0755);  // (the data folder is the working directory: rt_paths_init)
     snprintf(log, sizeof log, "logs" SEP "setup.log");
     LOG("[prepare] setting up the game files from %s\n", game);
+    remove(PREPARED);  // (a run cut short never looks finished)
+    if (ends_with_ci(game, ".nsp") || ends_with_ci(game, ".xci")) {  // (setup.py says what's missing, if anything)
+        if (launcher_game()->extracted_only)  // (no hactool on this system: games/<game>/launcher_game.c)
+            return fail("NSP / XCI files can't be opened on this system yet.",
+                        "Choose a folder with the game's extracted ExeFS and RomFS instead.");
+        if (!rt_resource("hactool" SEP "hactool" PLAT_EXE_SUFFIX, NULL, hactool, sizeof hactool)) hactool[0] = 0;
+        if (!keys[0] && rt_find_prod_keys(&game, 1, found, sizeof found)) keys = found;
+        LOG("[prepare] prod.keys: %s\n", keys[0] ? keys : "none");
+    }
     say(0, "Checking your game files");
-    int rc = run_setup(python, script, game, log, err, sizeof err);
+    int rc = run_setup(python, script, game, keys, hactool, log, err, sizeof err);
     if (rc != 0 || err[0]) {
         char *tab = strchr(err, '\t'), *hint = tab ? strchr(tab + 1, '\t') : NULL;  // "<code>\t<what>\t<what to do>"
         if (hint) *hint++ = 0;
         return fail(tab ? tab + 1 : rc < 0 ? "The setup tool didn't start." : "Setting up the game files failed.",
                     hint ? hint : "The log (logs" SEP "setup.log in the data folder) has the details.");
     }
-    if (gamelib_present("extracted")) {
-        say(1, "Already built");
-        return 0;
-    }
+    if (gamelib_present("extracted")) return finished("Already built");
     if (!gamebuild_available())
         return fail("The recompiler isn't there.", "Download " GAME_TITLE " again and unpack all of it (zig, tools, python).");
     // (as the setup screen: a compiler takes up to ~1 GB, the generators meanwhile ~4 GB together)
@@ -103,6 +134,5 @@ int prepare_cli(const char *game) {
         snprintf(what, sizeof what, "The game code didn't build: %s", why);
         return fail(what, "Make sure there are about 4 GB of disk space and 4 GB of memory free, then try again.");
     }
-    say(1, "Done");
-    return 0;
+    return finished("Done");
 }

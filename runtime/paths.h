@@ -41,6 +41,13 @@ bool rt_remove_game_files(const char *game_dir);
 // Bytes taken by the extracted game files in game_dir (links not followed).
 unsigned long long rt_game_files_size(const char *game_dir);
 
+// prod.keys: true for a file of "name = value" lines with the header key and master keys (only names are read;
+// key values are never kept or shown)
+bool rt_keys_file_ok(const char *path);
+// The player's prod.keys where it usually is on this computer: next to the n game files given (NSP / XCI), in the
+// data folder, hactool's ~/.switch, the folders Switch emulators keep theirs in. Its path in out; false = none.
+bool rt_find_prod_keys(const char *const *sources, int n, char *out, size_t cap);
+
 typedef struct SDL_Window SDL_Window;
 void rt_window_icon(SDL_Window *w);  // the shipped icon.png, if any
 

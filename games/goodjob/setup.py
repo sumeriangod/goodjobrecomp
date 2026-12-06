@@ -1,6 +1,6 @@
 """Lay out the player's own Good Job! files (1.0.0, its only version; no update exists) for the
-recomp (versions.py next to this script: title, versions, ExeFS files, the update). The launcher gives it folders only (launcher_game.c
-extracted_only); the NSP / XCI path below is kept for `make setup` from a source checkout.
+recomp (versions.py next to this script: title, versions, ExeFS files, the update). The launcher gives it the player's
+folders or NSP / XCI files, with their prod.keys and the hactool that comes with the program (tools/fetch_hactool.sh).
 
 From extracted folders (`make setup`):
 

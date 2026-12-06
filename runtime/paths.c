@@ -174,6 +174,65 @@ bool rt_resource(const char *name, const char *dev_rel, char *out, size_t n) {
     return false;
 }
 
+// ---- prod.keys (runtime/paths.h)
+bool rt_keys_file_ok(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    char line[512];
+    int n = 0;
+    bool header = false, master = false;
+    while (fgets(line, sizeof line, f) && n < 4000) {
+        if (!strchr(line, '=')) continue;
+        n++;
+        if (!strncmp(line, "header_key", 10)) header = true;
+        if (!strncmp(line, "master_key_", 11)) master = true;
+    }
+    fclose(f);
+    memset(line, 0, sizeof line);  // (a key's value was in it)
+    return header && master;
+}
+
+bool rt_find_prod_keys(const char *const *sources, int n, char *out, size_t cap) {
+    static const char *const apps[] = {"yuzu", "suyu", "sudachi", "citron", "eden", "torzu"};
+    char c[24][1100];
+    int k = 0;
+    struct stat st;
+    for (int i = 0; i < n && k + 2 <= 8; i++) {  // (next to the game files: the folder, and its keys/)
+        const char *s = sources[i], *cut = strrchr(s, '/'), *b = strrchr(s, '\\');
+        if (!cut || (b && b > cut)) cut = b;
+        if (!cut || stat(s, &st) || !S_ISREG(st.st_mode)) continue;
+        snprintf(c[k++], sizeof c[0], "%.*s" SEP "prod.keys", (int)(cut - s), s);
+        snprintf(c[k++], sizeof c[0], "%.*s" SEP "keys" SEP "prod.keys", (int)(cut - s), s);
+    }
+    snprintf(c[k++], sizeof c[0], "%s" SEP "prod.keys", g_root);
+#ifdef _WIN32
+    const char *h = getenv("USERPROFILE"), *ad = getenv("APPDATA");
+    char data[1024] = "", conf[1024] = "";
+    if (ad) snprintf(data, sizeof data, "%s", ad), snprintf(conf, sizeof conf, "%s", ad);
+#else
+    const char *h = getenv("HOME");
+    char data[1024] = "", conf[1024] = "";
+#ifdef __APPLE__
+    if (h) snprintf(data, sizeof data, "%s/Library/Application Support", h), snprintf(conf, sizeof conf, "%s", data);
+#else
+    const char *xd = getenv("XDG_DATA_HOME"), *xc = getenv("XDG_CONFIG_HOME");
+    if (xd && *xd) snprintf(data, sizeof data, "%s", xd);
+    else if (h) snprintf(data, sizeof data, "%s/.local/share", h);
+    if (xc && *xc) snprintf(conf, sizeof conf, "%s", xc);
+    else if (h) snprintf(conf, sizeof conf, "%s/.config", h);
+#endif
+#endif
+    if (h) snprintf(c[k++], sizeof c[0], "%s" SEP ".switch" SEP "prod.keys", h);
+    if (data[0])
+        for (size_t i = 0; i < sizeof apps / sizeof *apps; i++)
+            snprintf(c[k++], sizeof c[0], "%s" SEP "%s" SEP "keys" SEP "prod.keys", data, apps[i]);
+    if (conf[0]) snprintf(c[k++], sizeof c[0], "%s" SEP "Ryujinx" SEP "system" SEP "prod.keys", conf);
+    for (int i = 0; i < k; i++)
+        if (!stat(c[i], &st) && S_ISREG(st.st_mode) && rt_keys_file_ok(c[i]))
+            return (size_t)snprintf(out, cap, "%s", c[i]) < cap;
+    return false;
+}
+
 // ---- game files
 // What the setup (runtime/ui/launcher.mm) creates in extracted/, plus what older versions' extraction and manual
 // extractions left there (never read at run time).

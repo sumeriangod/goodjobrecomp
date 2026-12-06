@@ -301,15 +301,18 @@ int main(int argc, char **argv) {
     setvbuf(stderr, NULL, _IOLBF, 0);
 #endif
     for (int i = 1; i < argc; i++)
-        if (!strcmp(argv[i], "--prepare")) {  // --prepare <game folder>: a launcher's setup step (runtime/prepare.c)
-            static char game[1024];
+        if (!strcmp(argv[i], "--prepare")) {  // --prepare <game> [--keys=<prod.keys>]: a launcher's setup step (runtime/prepare.c)
+            static char game[1024], keys[1024];
             if (i + 1 >= argc || !realpath(argv[i + 1], game)) {  // (before rt_paths_init changes the directory)
-                printf("usage: %s --prepare <folder with the game's extracted exefs and romfs>\n", argv[0]);
+                printf("usage: %s --prepare <NSP / XCI, or folder with the game's extracted exefs and romfs> "
+                       "[--keys=<prod.keys>]\n", argv[0]);
                 return 1;
             }
+            for (int j = 1; j < argc; j++)  // (a launcher's placeholder left as it is, or no file: none)
+                if (!strncmp(argv[j], "--keys=", 7) && !strchr(argv[j], '{') && !realpath(argv[j] + 7, keys)) keys[0] = 0;
             rt_paths_init();
-            extern int prepare_cli(const char *game);
-            return prepare_cli(game);
+            extern int prepare_cli(const char *game, const char *keys);
+            return prepare_cli(game, keys);
         }
     const char *root = "extracted";  // (in the data root)
     static char arg_root[1024];
