@@ -84,6 +84,7 @@ extern "C" void menu_test_open(void) {
 void menu_tabs_focus(bool first_tab);
 static void set_open(bool open) {
     if (open == g_open.load()) return;
+    LOG("[menu] %s\n", open ? "opened" : "closed");
     g_open.store(open);
     input_reset();  // nothing held while the menu had focus leaks into the game
     bind_capture_cancel();
@@ -196,7 +197,6 @@ extern "C" void touchpad_draw(float w, float h);
 extern "C" bool menu_input_captured(void) { return capturing(); }
 
 bool menu_handle_event(const SDL_Event *e) {
-    static bool back_down, start_down;
     if (g_open.load() && bind_capture_event(e)) return true;  // Controls tab waiting for a new binding: it takes the press
     // its Controller order page: the controllers are its own (but Guide and Back + Start, the menu's open / close)
     if (g_open.load() && input_pad_order_event(e)) return true;
@@ -255,11 +255,25 @@ bool menu_handle_event(const SDL_Event *e) {
         return true;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP: {
         bool down = e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-        if (e->gbutton.button == SDL_GAMEPAD_BUTTON_BACK) back_down = down;
-        if (e->gbutton.button == SDL_GAMEPAD_BUTTON_START) start_down = down;
-        if (down && !typing && ((back_down && start_down) || e->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE)) {
-            set_open(!g_open.load());
-            return true;
+        int b = e->gbutton.button;
+        // Back + Start (both held on this controller as SDL has it now) or Guide open / close the menu, once a press:
+        // pressed together, both downs see both held (the latch waits for one to be let go), and Xbox 360-type pads
+        // send a Guide of their own with Back + Start (a Home button for pads without one): not a second toggle
+        static bool chord_fired;
+        if (!down && (b == SDL_GAMEPAD_BUTTON_BACK || b == SDL_GAMEPAD_BUTTON_START)) chord_fired = false;
+        if (down && !typing &&
+            (b == SDL_GAMEPAD_BUTTON_GUIDE || b == SDL_GAMEPAD_BUTTON_BACK || b == SDL_GAMEPAD_BUTTON_START)) {
+            SDL_Gamepad *g = SDL_GetGamepadFromID(e->gbutton.which);
+            bool back = g && SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_BACK),
+                 start = g && SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_START);
+            bool fire = b == SDL_GAMEPAD_BUTTON_GUIDE ? !back && !start : back && start && !chord_fired;
+            if (b != SDL_GAMEPAD_BUTTON_GUIDE && back && start) chord_fired = true;
+            if (fire) {
+                LOG("[menu] %s\n", b == SDL_GAMEPAD_BUTTON_GUIDE ? "Guide" : "Back + Start");
+                set_open(!g_open.load());
+                return true;
+            }
+            if (b == SDL_GAMEPAD_BUTTON_GUIDE || chord_fired) return true;  // (the chord's own: nobody else's)
         }
         if (!capturing()) return false;
         ImGuiKey k = key_from_pad(e->gbutton.button);
@@ -881,7 +895,8 @@ static void tab_audio(void) {
     if (opt_slider("Volume", &pct, 0, 200, 5, 100, "%g%%",
                    "The game's volume. 100% is the game's own level; above it, louder."))
         g_settings.volume = pct / 100.0f;
-    opt_toggle("Reverb", &g_settings.reverb, true, "The game's reverb effect.");
+    // (no "Reverb" row: it switches the audio renderer's reverb effect, and Good Job!'s FMOD makes its own reverb -
+    // main uses none of the renderer's effects)
     // (no "Movie audio" row: MPS has no movies, game.mk GAME_MOVIES = 0)
     opt_toggle("Mute in background", &g_settings.mute_in_background, false,
                "Silences the game while its window is not in front (another app has focus, or it is minimized) or "
@@ -1059,8 +1074,8 @@ static void tab_about(void) {
         for (int i = 1; i < N_LANGUAGES; i++) names[i] = g_language_names[i];
         if (choice("Language", &g_settings.language, names, N_LANGUAGES)) settings_save();
     }
-    hint("The game's text language, as its own system setting. Applies when the game restarts: Quit -> Title "
-         "screen, then Play.");
+    hint("The game's text language, as its own system setting. Applies when the game restarts: Quit tab, Restart the "
+         "Game.");
     ImGui::Spacing();
     header("Controls");
     if (opt_toggle("Controllers start at player 2", &g_settings.pads_from_p2, false,
