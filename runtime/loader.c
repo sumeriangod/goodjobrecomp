@@ -41,7 +41,7 @@ static uint64_t usable_hash(Module *m, uint64_t addr) {
     return seen == n - 1 ? addr : 0;
 }
 
-static size_t lz4_decompress(const uint8_t *src, size_t srclen, uint8_t *dst, size_t dstlen) {
+size_t lz4_decompress(const uint8_t *src, size_t srclen, uint8_t *dst, size_t dstlen) {
     const uint8_t *s = src, *se = src + srclen;
     uint8_t *d = dst, *de = dst + dstlen;
     while (s < se) {

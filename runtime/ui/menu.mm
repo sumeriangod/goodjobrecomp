@@ -1040,6 +1040,9 @@ static void tab_about(void) {
         const char *names[] = {autol, "Nintendo", "Xbox", "PlayStation", "Keyboard"};
         choice("Button icons", &g_settings.prompts, names, 5);
     }
+    // (games/goodjob/texpatch.c: the prompts' filled dot, the Switch's A, and the shoulder prompt's L / R icon)
+    hint("The prompts show the button or key you press: in the filled dot, and on the L / R icon. Nintendo keeps the "
+         "game's plain dots.");
     ImGui::Spacing();
     header("System language");
     {
