@@ -1,5 +1,5 @@
 // <exe> --prepare <game> [--keys=<prod.keys>]: the setup screen's work without a window, for a launcher that runs a
-// setup step before Play (Recomp Launcher's "prepare": games/<game>/recomplauncher.json). The game is a folder of
+// setup step before Play (Recomp Launcher's "prepare": recomplauncher.json at the top of the repo). The game is a folder of
 // extracted files, or an NSP / XCI opened with the player's prod.keys (the launcher's shared one, else looked for on
 // this computer: rt_find_prod_keys) and the hactool next to the program. It lays out the player's files in the data
 // folder (games/<game>/setup.py with --no-symlinks: the RomFS is hard-linked or copied, so Play works without the chosen
