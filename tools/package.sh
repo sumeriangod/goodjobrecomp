@@ -21,9 +21,11 @@ OS=${TARGET%%-*}
 EXE=$B/${ID}recomp$([ "$OS" = windows ] && echo .exe || true)
 [ -f "$EXE" ] || { echo "no $EXE: make TARGET=$TARGET all first"; exit 1; }
 NAME="GoodJobRecomp-$TARGET"
-OUT=dist/$NAME
-rm -rf "$OUT" "dist/$NAME.zip" "dist/$NAME.tar.gz"
-mkdir -p "$OUT"
+# (put together under build/: an unpacked dist/$NAME may be someone's played copy, with their saves)
+STAGE=$B/package
+OUT=$STAGE/$NAME
+rm -rf "$OUT" "$STAGE/$NAME.zip" "$STAGE/$NAME.tar.gz" "dist/$NAME.zip" "dist/$NAME.tar.gz"
+mkdir -p "$OUT" dist
 cp "$EXE" "$OUT/"
 if [ "$OS" = windows ]; then
     cp "$B/${ID}recomp.dll.a" "$OUT/"
@@ -53,7 +55,7 @@ write_readme "$OUT/README.txt" "$TARGET" "$VERSION"
 python3 scripts/check_package.py "$OUT"
 if [ "$OS" = windows ]; then
     # (zip, or Python's zipfile where zip isn't installed)
-    (cd dist && if command -v zip >/dev/null; then zip -qr -9 "$NAME.zip" "$NAME"; else python3 -c '
+    (cd "$STAGE" && if command -v zip >/dev/null; then zip -qr -9 "$NAME.zip" "$NAME"; else python3 -c '
 import os, sys, zipfile
 with zipfile.ZipFile(sys.argv[1] + ".zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for root, dirs, files in os.walk(sys.argv[1]):
@@ -62,7 +64,8 @@ with zipfile.ZipFile(sys.argv[1] + ".zip", "w", zipfile.ZIP_DEFLATED, compressle
 ' "$NAME"; fi)
     ARCHIVE=dist/$NAME.zip
 else
-    (cd dist && COPYFILE_DISABLE=1 tar -czf "$NAME.tar.gz" "$NAME")
+    (cd "$STAGE" && COPYFILE_DISABLE=1 tar -czf "$NAME.tar.gz" "$NAME")
     ARCHIVE=dist/$NAME.tar.gz
 fi
+mv "$STAGE/${ARCHIVE#dist/}" "$ARCHIVE"
 echo "$ARCHIVE: $(du -h "$ARCHIVE" | cut -f1) ($(du -sh "$OUT" | cut -f1) unpacked), $VERSION"
