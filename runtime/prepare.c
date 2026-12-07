@@ -4,7 +4,8 @@
 // this computer: rt_find_prod_keys) and the hactool next to the program. It lays out the player's files in the data
 // folder (games/<game>/setup.py with --no-symlinks: the RomFS is hard-linked or copied, so Play works without the chosen
 // folder), then builds the game code there. Progress goes to stdout as "progress <0..1> <text>"; on failure the reason
-// is printed last and the exit code is 1. A game code library that is already current: "progress 1 Already built".
+// is printed last and the exit code is 1 (a wrong pick: "wrong-input <input id> <reason>", so Recomp Launcher's Easy
+// Setup asks for that file again). A game code library that is already current: "progress 1 Already built".
 // Finished, it leaves extracted/prepared (removed when it starts): the file Recomp Launcher's "done" names, the same on
 // every system (the game code library is .dll, .so or .dylib).
 #include <SDL3/SDL.h>
@@ -38,6 +39,18 @@ static int fail(const char *what, const char *hint) {
     if (hint && *hint) printf("%s\n", hint);
     fflush(stdout);
     return 1;
+}
+
+// The recomplauncher.json input a setup.py error code blames, or NULL when it isn't the player's pick (no disk space,
+// a broken download, hactool crashing)
+static const char *wrong_input(const char *code) {
+    char k[40];
+    snprintf(k, sizeof k, " %s ", code);
+    if (strstr(" NO_KEYS KEYS HACTOOL DECRYPT ", k)) return "keys";
+    if (strstr(" MISSING NOT_NSO WRONG_VERSION BAD_HASH NOT_CONTAINER TRUNCATED INCOMPLETE PERSONAL_TICKET NOT_THE_GAME "
+               "NO_BASE COMPRESSED NOT_FOUND NO_EXEFS NO_ROMFS ROMFS_SMALL ROMFS_VERSION ", k))
+        return "game";
+    return NULL;
 }
 
 // setup.py, its "@" lines turned into progress lines (0..0.1); the error it gives, if any, in err ("what\thint")
@@ -118,6 +131,13 @@ int prepare_cli(const char *game, const char *keys) {
     if (rc != 0 || err[0]) {
         char *tab = strchr(err, '\t'), *hint = tab ? strchr(tab + 1, '\t') : NULL;  // "<code>\t<what>\t<what to do>"
         if (hint) *hint++ = 0;
+        const char *input = tab ? (*tab = 0, wrong_input(err)) : NULL;
+        if (input) {
+            LOG("[prepare] failed: %s (%s: %s)\n", tab + 1, input, err);
+            printf("wrong-input %s %s. %s\n", input, tab + 1, hint ? hint : "");
+            fflush(stdout);
+            return 1;
+        }
         return fail(tab ? tab + 1 : rc < 0 ? "The setup tool didn't start." : "Setting up the game files failed.",
                     hint ? hint : "The log (logs" SEP "setup.log in the data folder) has the details.");
     }

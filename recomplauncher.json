@@ -33,5 +33,9 @@
     "args": ["--play"],
     "env": { "LARECOMP_DATA_ROOT": "{data}" }
   },
-  "saves": ["{data}/save", "{data}/sysdata", "{data}/goodjob.ini"]
+  "saves": ["{data}/save", "{data}/sysdata", "{data}/goodjob.ini"],
+  "system": {
+    "windows": { "version": "10", "graphics": { "vulkan": "1.3" } },
+    "linux": { "glibc": "2.38", "graphics": { "vulkan": "1.3" } }
+  }
 }

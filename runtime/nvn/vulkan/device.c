@@ -1137,8 +1137,13 @@ static void quick_exit_handler(void) {
 void ui_window_init(void) {
     if (window) return;
     atexit(quick_exit_handler);
-    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    // (not under Recomp Launcher: its overlay reads the controller too, so the game leaves it alone in the background)
+    if (!getenv("RECOMPLAUNCHER")) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     settings_load();
+    // Recomp Launcher's Big Picture mode starts full screen; its desktop mode keeps the player's setting.
+    // shortcut: kept as the player's setting if they change another one, keep it apart if that bothers anyone
+    const char *rl_mode = getenv("RECOMPLAUNCHER_MODE");
+    if (rl_mode && !strcmp(rl_mode, "bigpicture")) g_settings.fullscreen = true;
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) FATAL("SDL_Init: %s\n", SDL_GetError());
     int win_w = 1280, win_h = 720;
     if (getenv("LARECOMP_WINDOW")) sscanf(getenv("LARECOMP_WINDOW"), "%dx%d", &win_w, &win_h);
