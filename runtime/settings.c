@@ -38,16 +38,16 @@ Settings g_settings = {
 
 const char *const g_theme_names[N_THEMES] = {"Default", "NES"};
 
-// The game's own text languages: Good Job! carries these per region (romfs Data/StreamingAssets/Localization:
-// US/USen|USes|USfr, EU/EUen|EUde|EUes|EUfr|EUit|EUnl, JP/JPja, KR/KRko, CN/CNzh, TW/TWzh), and the game picks one from
-// the system language it reads back (nn::oe::GetDesiredLanguage, runtime/services/am.c), as it does on the console.
-// Codes as the Switch reports them. (No Portuguese or Russian: the game has neither)
+// The game's own text languages: the ones its LocalizationConfig lists (core/database bundle: USen, USes, USfr, EUde,
+// EUes, EUfr, EUit, EUnl, JPja, KRko), picked from the system language it reads back (nn::oe::GetDesiredLanguage,
+// runtime/services/am.c), as it does on the console. Codes as the Switch reports them. No Portuguese or Russian, and no
+// Chinese: the romfs has CN/CNzh and TW/TWzh text, but the list doesn't name them, and on a new save a language the list
+// doesn't match leaves the game with no language at all (a crash right after the save opens).
 const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "es", "es-419", "fr", "fr-CA", "de", "it",
-                                                   "nl", "ko", "zh-CN", "zh-TW"};
+                                                   "nl", "ko"};
 const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English", "Spanish (Spain)",
                                                    "Spanish (Latin America)", "French (France)", "French (Canada)",
-                                                   "German", "Italian", "Dutch", "Korean", "Chinese (Simplified)",
-                                                   "Chinese (Traditional)"};
+                                                   "German", "Italian", "Dutch", "Korean"};
 
 // A locale name ("it-IT", "es_MX.UTF-8", "zh-Hant-TW") as one of the game's languages; en-US when it is none of them
 static const char *language_of_locale(const char *e) {
@@ -60,10 +60,7 @@ static const char *language_of_locale(const char *e) {
         if (!strcmp(l, same[i])) return same[i];
     if (!strcmp(l, "fr")) return !strncmp(region, "CA", 2) ? "fr-CA" : "fr";
     if (!strcmp(l, "es")) return !*region || !strncmp(region, "ES", 2) ? "es" : "es-419";  // (Mexico, the Americas...)
-    if (!strcmp(l, "zh"))  // (Taiwan, Hong Kong, Macau or the traditional script: traditional)
-        return !strncmp(region, "TW", 2) || !strncmp(region, "HK", 2) || !strncmp(region, "MO", 2) ||
-               !strncmp(region, "Hant", 4) ? "zh-TW" : "zh-CN";
-    return "en-US";
+    return "en-US";  // (Chinese too: the game can't play in it, see g_language_codes)
 }
 
 // LANG_AUTO: the host's own language. Windows: the display language the player chose (GetUserDefaultUILanguage);
