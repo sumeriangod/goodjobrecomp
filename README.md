@@ -7,8 +7,9 @@ AArch64 code (Unity 2018.4 with all of its C# compiled in by IL2CPP) is translat
 your machine. A native runtime stands in for the Switch's system services, and the game's graphics run on Vulkan.
 Nothing is emulated at run time.
 
-- **Your NSP / XCI, or the files you extracted**: setup opens an NSP / XCI with your console's prod.keys (it looks for
-  them on your computer), or reads an extracted folder with no keys at all; no firmware needed either way
+- **Your .nup, your NSP / XCI, or the files you extracted**: setup reads a [.nup](https://github.com/a55uka/nup) (one
+  unencrypted file) or an extracted folder with no keys at all, or opens an NSP / XCI with your console's prod.keys
+  (it looks for them on your computer); no firmware needed either way
 - **Shaders prepared before you play**: setup takes the game's shaders out of its Unity data, and the first start
   compiles them all, so effects don't stutter the first time they appear
 
@@ -26,10 +27,10 @@ Download `GoodJobRecomp-windows-x86_64.zip` from the [latest release](https://gi
 and unpack it. Then:
 
 1. **Start `goodjobrecomp.exe`.**
-2. **Point it at your game files**: the **NSP or XCI** of Good Job! 1.0.0 (its only version) from your own copy, or
-   one folder with its extracted **ExeFS and RomFS**. An NSP / XCI is opened with your console's **prod.keys**: setup
-   looks for them on your computer, or you choose the file. A folder needs no keys, and no firmware is needed either
-   way. The version is checked against the known files.
+2. **Point it at your game files**: a **.nup**, or the **NSP or XCI**, of Good Job! 1.0.0 (its only version) from
+   your own copy, or one folder with its extracted **ExeFS and RomFS**. An NSP / XCI is opened with your console's
+   **prod.keys**: setup looks for them on your computer, or you choose the file. A .nup or a folder needs no keys, and
+   no firmware is needed either way. The version is checked against the known files.
 3. **Set up and play.** The first time it lays out your files, takes out the game's shaders and recompiles the game
    code. Then the game starts, and later starts go straight to it.
 
@@ -104,7 +105,7 @@ The keys can be changed in the menu, under Controls.
 ## Linux and Steam Deck
 
 The Linux package (`GoodJobRecomp-linux-x86_64.tar.gz`, in the [latest release](https://github.com/sumeriangod/goodjobrecomp/releases/latest)) works like the Windows one:
-unpack it, start `./goodjobrecomp`, point it at your NSP / XCI or extracted folder. SDL3, shaderc and hactool come
+unpack it, start `./goodjobrecomp`, point it at your .nup, NSP / XCI or extracted folder. SDL3, shaderc and hactool come
 with it. It needs an NVIDIA or AMD GPU with a **Vulkan 1.3 driver** (Intel isn't supported) and **glibc 2.38 or
 newer** (Ubuntu 24.04, Debian 13, Fedora 39, Arch or newer). Your saves, settings, set-up files and `goodjobrecomp.log` are in `~/.local/share/goodjobrecomp`.
 

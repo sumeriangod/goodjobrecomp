@@ -52,7 +52,7 @@ stage_common() {
         echo "- Dear ImGui (the setup screen and the overlay menu): MIT, licenses/LICENSE-imgui.txt"
         echo "- SMAA (built in): MIT-style, licenses/LICENSE-smaa.txt"
         echo "- Mbed TLS 3.6 (built in: the game's TLS client): Apache-2.0, licenses/Apache-2.0.txt"
-        echo "- Zstandard (built in: the shader cache): BSD-3-Clause, licenses/LICENSE-zstd.txt"
+        echo "- Zstandard (built in: the shader cache, .nup files): BSD-3-Clause, licenses/LICENSE-zstd.txt"
         echo "- bcdec (built in: BC texture decoding where the GPU lacks it): MIT / Unlicense, licenses/LICENSE-bcdec.txt"
         echo "- Ryujinx (parts of the runtime follow or port it: audio, shader decoding, some system services): MIT, licenses/LICENSE-Ryujinx.txt"
         echo "- Press Start 2P (built in: the overlay menu's NES theme font): SIL Open Font License 1.1, licenses/OFL-PressStart2P.txt"
@@ -96,11 +96,11 @@ your extracted game files, and the setup screen prepares everything from them, o
 
 1. Start $run.
 $(case "$target" in
-         windows-*|linux-*) echo "2. The setup screen asks for your game (1.0.0, its only version): its NSP or XCI, opened with your
-   console's prod.keys (looked for on this computer), or a folder with its extracted ExeFS and RomFS. No firmware is
-   needed." ;;
-         *) echo "2. The setup screen asks for a folder with your game's extracted ExeFS and RomFS (1.0.0, its only version).
-   NSP / XCI files aren't read here yet: no keys or firmware are needed." ;;
+         windows-*|linux-*) echo "2. The setup screen asks for your game (1.0.0, its only version): a .nup or a folder with its extracted
+   ExeFS and RomFS (no keys needed), or its NSP or XCI, opened with your console's prod.keys (looked for on this
+   computer). No firmware is needed." ;;
+         *) echo "2. The setup screen asks for your game (1.0.0, its only version): a .nup, or a folder with its extracted ExeFS and
+   RomFS. NSP / XCI files aren't read here yet: no keys or firmware are needed." ;;
        esac)
 3. Press "Set up and play". The first time it checks your files against the known version, lays them out, takes out
    the game's shaders and recompiles the game code, then the game starts. Later starts go straight to the game.
