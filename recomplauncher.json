@@ -6,8 +6,9 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Good Job! (1.0.0): its NSP or XCI, or a folder with its extracted ExeFS and RomFS",
+      "label": "Good Job! (1.0.0): its .nup, its NSP or XCI (with keys), or a folder with its extracted ExeFS and RomFS",
       "formats": [
+        { "type": "file", "extensions": ["nup"] },
         { "type": "file", "extensions": ["nsp", "xci"], "requires": ["keys"] },
         { "type": "folder" }
       ],
@@ -16,7 +17,7 @@
     {
       "id": "keys",
       "label": "Your console's prod.keys (opens the NSP / XCI)",
-      "shared": "switch.prod-keys",
+      "formats": [{ "type": "file", "extensions": ["keys"] }],
       "role": "key",
       "optional": false
     }

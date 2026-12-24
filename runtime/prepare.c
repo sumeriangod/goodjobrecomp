@@ -1,11 +1,12 @@
 // <exe> --prepare <game> [--keys=<prod.keys>]: the setup screen's work without a window, for a launcher that runs a
-// setup step before Play (Recomp Launcher's "prepare": recomplauncher.json at the top of the repo). The game is a folder of
-// extracted files, or an NSP / XCI opened with the player's prod.keys (the launcher's shared one, else looked for on
-// this computer: rt_find_prod_keys) and the hactool next to the program. It lays out the player's files in the data
-// folder (games/<game>/setup.py with --no-symlinks: the RomFS is hard-linked or copied, so Play works without the chosen
-// folder), then builds the game code there. Progress goes to stdout as "progress <0..1> <text>"; on failure the reason
-// is printed last and the exit code is 1 (a wrong pick: "wrong-input <input id> <reason>", so Recomp Launcher's Easy
-// Setup asks for that file again). A game code library that is already current: "progress 1 Already built".
+// setup step before Play (Recomp Launcher's "prepare": recomplauncher.json at the top of the repo). The game is a .nup
+// (unencrypted: no keys), a folder of extracted files, or an NSP / XCI opened with the player's prod.keys (the file
+// given, else looked for on this computer: rt_find_prod_keys) and the hactool next to the program. It lays out the
+// player's files in the data folder (games/<game>/setup.py with --no-symlinks: the RomFS is hard-linked or copied, so
+// Play works without the chosen folder), then builds the game code there. Progress goes to stdout as
+// "progress <0..1> <text>"; on failure the reason is printed last and the exit code is 1 (a wrong pick: "wrong-input
+// <input id> <reason>", so Recomp Launcher's Easy Setup asks for that file again). A game code library that is already
+// current: "progress 1 Already built".
 // Finished, it leaves extracted/prepared (removed when it starts): the file Recomp Launcher's "done" names, the same on
 // every system (the game code library is .dll, .so or .dylib).
 #include <SDL3/SDL.h>
@@ -56,10 +57,12 @@ static const char *wrong_input(const char *code) {
 // setup.py, its "@" lines turned into progress lines (0..0.1); the error it gives, if any, in err ("what\thint")
 static int run_setup(const char *python, const char *script, const char *game, const char *keys, const char *hactool,
                      const char *log, char *err, size_t n) {
-    const char *argv[12] = {python, script, "--source", game, "--out", "extracted", "--no-symlinks"};
+    char exe[1100];
+    const char *argv[14] = {python, script, "--source", game, "--out", "extracted", "--no-symlinks"};
     int a = 7;
     if (keys && *keys) argv[a++] = "--keys", argv[a++] = keys;
     if (hactool && *hactool) argv[a++] = "--hactool", argv[a++] = hactool;
+    if (plat_exe_path(exe, sizeof exe)) argv[a++] = "--unzstd", argv[a++] = exe;  // (a .nup's files: runtime/unzstd.c)
     argv[a] = NULL;
     PlatProc p = plat_spawn(argv, log, false);
     if (!p) return -1;
@@ -121,7 +124,7 @@ int prepare_cli(const char *game, const char *keys) {
     if (ends_with_ci(game, ".nsp") || ends_with_ci(game, ".xci")) {  // (setup.py says what's missing, if anything)
         if (launcher_game()->extracted_only)  // (no hactool on this system: games/<game>/launcher_game.c)
             return fail("NSP / XCI files can't be opened on this system yet.",
-                        "Choose a folder with the game's extracted ExeFS and RomFS instead.");
+                        "Choose a .nup, or a folder with the game's extracted ExeFS and RomFS, instead.");
         if (!rt_resource("hactool" SEP "hactool" PLAT_EXE_SUFFIX, NULL, hactool, sizeof hactool)) hactool[0] = 0;
         if (!keys[0] && rt_find_prod_keys(&game, 1, found, sizeof found)) keys = found;
         LOG("[prepare] prod.keys: %s\n", keys[0] ? keys : "none");

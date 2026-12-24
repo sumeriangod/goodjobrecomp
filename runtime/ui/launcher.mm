@@ -271,12 +271,15 @@ struct Check {
     std::string text;
 };
 
-// A source of game files: an NSP / XCI, or a folder (the version of an ExeFS in it, if there is one near the top)
+// A source of game files: a NUP, NSP / XCI, or a folder (the version of an ExeFS in it, if there is one near the top)
 static Check check_game_source(const std::string &p) {
     Check c;
     if (file_exists(p)) {
-        if (launcher_game()->extracted_only && (ends_with(p, ".nsp") || ends_with(p, ".xci") || ends_with(p, ".nsz") ||
-                                                ends_with(p, ".xcz"))) {
+        if (ends_with(p, ".nup")) {
+            c.ok = true;
+            c.text = "NUP file, checked and unpacked when set up (no keys needed)";
+        } else if (launcher_game()->extracted_only && (ends_with(p, ".nsp") || ends_with(p, ".xci") ||
+                                                       ends_with(p, ".nsz") || ends_with(p, ".xcz"))) {
             c.text = "a packed game: extract its ExeFS and RomFS into a folder and choose that (no keys needed here)";
         } else if (ends_with(p, ".nsp") || ends_with(p, ".xci")) {
             c.ok = true;
@@ -284,7 +287,7 @@ static Check check_game_source(const std::string &p) {
         } else if (ends_with(p, ".nsz") || ends_with(p, ".xcz")) {
             c.text = "compressed (NSZ / XCZ): decompress it to an NSP / XCI first";
         } else {
-            c.text = "not an NSP, XCI or folder";
+            c.text = "not a NUP, NSP, XCI or folder";
         }
         return c;
     }
@@ -574,6 +577,8 @@ static void *job_thread(void *) {
         for (auto &g : g_cfg.game) a.push_back("--source"), a.push_back(g);
         if (!g_cfg.keys.empty() && !launcher_game()->extracted_only) a.push_back("--keys"), a.push_back(g_cfg.keys);
         if (!t.hactool.empty()) a.push_back("--hactool"), a.push_back(t.hactool);
+        char exe[1100];
+        if (plat_exe_path(exe, sizeof exe)) a.push_back("--unzstd"), a.push_back(exe);  // (a .nup: runtime/unzstd.c)
         a.push_back("--out"), a.push_back(root);
         if (!run_script(0, a, logs + SEP "setup.log", 0, 0.2f)) return NULL;
         if (!game_files_ok(root)) {
@@ -1254,14 +1259,14 @@ extern "C" void launcher_run(const char *root) {
                 }
                 if (remove_at >= 0) g_cfg.game.erase(g_cfg.game.begin() + remove_at), config_save();
                 if (g_cfg.game.empty()) wrapped(WARN, "Nothing chosen yet.");
-                if (!launcher_game()->extracted_only) {
-                    if (ImGui::Button("Add NSP / XCI...")) {
-                        static const SDL_DialogFileFilter f[] = {{"Switch games", "nsp;xci"}, {"All files", "*"}};
-                        std::string st = g_cfg.game.empty() ? home_dir() : dialog_start(g_cfg.game.back());
-                        SDL_ShowOpenFileDialog(picked, (void *)(intptr_t)PICK_GAME, win, f, 2, st.c_str(), true);
-                    }
-                    ImGui::SameLine();
+                const bool nup_only = launcher_game()->extracted_only;  // (no hactool for an NSP / XCI)
+                if (ImGui::Button(nup_only ? "Add NUP..." : "Add NUP / NSP / XCI...")) {
+                    static const SDL_DialogFileFilter f[] = {{"Switch games", nup_only ? "nup" : "nup;nsp;xci"},
+                                                             {"All files", "*"}};
+                    std::string st = g_cfg.game.empty() ? home_dir() : dialog_start(g_cfg.game.back());
+                    SDL_ShowOpenFileDialog(picked, (void *)(intptr_t)PICK_GAME, win, f, 2, st.c_str(), true);
                 }
+                ImGui::SameLine();
                 if (ImGui::Button("Add folder...")) {
                     std::string st = g_cfg.game.empty() ? home_dir() : dialog_start(g_cfg.game.back());
                     SDL_ShowOpenFolderDialog(picked, (void *)(intptr_t)PICK_GAME, win, st.c_str(), true);
@@ -1286,9 +1291,9 @@ extern "C" void launcher_run(const char *root) {
                 bool nofw = launcher_game()->no_firmware;
                 card_begin("##c2", "2", nofw ? "Your keys" : "Your keys and firmware", s);
                 if (nofw)
-                    wrapped(DIM, "Only for an NSP / XCI: your console's prod.keys, which opens it (a folder of extracted "
-                                 "files needs none). It's looked for on this computer, read where it is and never "
-                                 "copied; key values are never shown or written to the logs.");
+                    wrapped(DIM, "Only for an NSP / XCI: your console's prod.keys, which opens it (a .nup or a folder of "
+                                 "extracted files needs none). It's looked for on this computer, read where it is and "
+                                 "never copied; key values are never shown or written to the logs.");
                 else
                     wrapped(DIM, "Your console's prod.keys and its firmware (the folder of its system .nca files): the "
                                  "game's fonts come from the firmware, and it stops at the title screen without them. "
