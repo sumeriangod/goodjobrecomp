@@ -16,7 +16,7 @@
     {
       "id": "keys",
       "label": "Your console's prod.keys (opens the NSP / XCI)",
-      "shared": "switch.prod-keys",
+      "formats": [{ "type": "file", "extensions": ["keys"] }],
       "role": "key",
       "optional": false
     }
