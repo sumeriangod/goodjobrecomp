@@ -266,6 +266,10 @@ static int build_ios_cli(int argc, char **argv) {
 #endif
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--unzstd")) {  // games/<game>/setup.py's helper for a .nup (runtime/unzstd.c)
+        extern int unzstd_cli(void);
+        return unzstd_cli();  // (before plat_init, which may send stdout to the log)
+    }
     plat_init();
 #if defined(__APPLE__) && !(defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
     for (int i = 1; i < argc; i++)
@@ -304,7 +308,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--prepare")) {  // --prepare <game> [--keys=<prod.keys>]: a launcher's setup step (runtime/prepare.c)
             static char game[1024], keys[1024];
             if (i + 1 >= argc || !realpath(argv[i + 1], game)) {  // (before rt_paths_init changes the directory)
-                printf("usage: %s --prepare <NSP / XCI, or folder with the game's extracted exefs and romfs> "
+                printf("usage: %s --prepare <NUP / NSP / XCI, or folder with the game's extracted exefs and romfs> "
                        "[--keys=<prod.keys>]\n", argv[0]);
                 return 1;
             }

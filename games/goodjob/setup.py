@@ -1,21 +1,24 @@
 """Lay out the player's own Good Job! files (1.0.0, its only version; no update exists) for the
 recomp (versions.py next to this script: title, versions, ExeFS files, the update). The launcher gives it the player's
-folders or NSP / XCI files, with their prod.keys and the hactool that comes with the program (tools/fetch_hactool.sh).
+folders, .nup or NSP / XCI files, with their prod.keys and the hactool that comes with the program
+(tools/fetch_hactool.sh).
 
 From extracted folders (`make setup`):
 
     setup.py --base-romfs <dir> --update-exefs <dir> --update-romfs <dir> --out <dir>
 
-From whatever the player has (the launcher, runtime/ui/launcher.mm): folders with the extracted ExeFS / RomFS, or the
-NSP / XCI files themselves, which are extracted with hactool and the player's own prod.keys:
+From whatever the player has (the launcher, runtime/ui/launcher.mm): folders with the extracted ExeFS / RomFS, a
+.nup (the same files in one unencrypted package, unpacked here with no keys), or the NSP / XCI files themselves, which
+are extracted with hactool and the player's own prod.keys:
 
-    setup.py --source <folder | .nsp | .xci> [--source ...] [--keys prod.keys] [--hactool PATH] --out <dir>
+    setup.py --source <folder | .nup | .nsp | .xci> [--source ...] [--unzstd PATH] [--keys prod.keys] [--hactool PATH]
+             --out <dir>
 
 <out>/exefs: the game's main, subsdks, sdk, rtld and main.npdm (copied; checked against the known build ids and
              hashes, versions.py)
 <out>/romfs: the base game's RomFS with the update's files over it, as a tree of links (nothing copied;
-             runtime/services/fs.c serves it without building an image); extracted from an NSP / XCI: the patched
-             RomFS itself
+             runtime/services/fs.c serves it without building an image); extracted from a .nup or
+             an NSP / XCI: the patched RomFS itself
 <out>/setup.json: what was used (paths, versions, build ids; never keys)
 
 Keys are only handed to hactool and read in place; hactool's output is never shown (it can echo key values). Lines
@@ -521,14 +524,105 @@ def extract_base(base, hac, stage):
     return {'exefs': exefs, 'romfs': romfs}
 
 
+# ------------------------------------------------------------------ NUP (unencrypted: no keys, no hactool)
+def nup_packages(path):
+    """The packages of a NUP (its SPEC.md: https://github.com/a55uka/nup): [{'title_id', 'kind', 'files'}], files being
+    those of its ExeFS and RomFS: [(path, offset, stored size, size, codec)]."""
+    with open(path, 'rb') as f:
+        head = f.read(0x80)
+        if head[:4] != b'NUP\x01':
+            raise SetupError('NOT_CONTAINER', f'{os.path.basename(path)} is not a NUP',
+                             'Choose the game\'s .nup, NSP or XCI file, or the folder of its extracted files.')
+        toc_off, toc_size = struct.unpack_from('<QQ', head, 8)
+        f.seek(toc_off)
+        toc = f.read(toc_size)
+    npkg, ndir, nfile, pool = struct.unpack_from('<IQQQ', toc, 4)
+    dirs = 0x30 + npkg * 0x40
+    files = dirs + ndir * 0x18
+    slots = files + nfile * 0x50
+
+    def walk(d, at):
+        first, count = struct.unpack_from('<II', toc, dirs + d * 0x18 + 8)
+        for node in struct.unpack_from(f'<{count}I', toc, slots + first * 4):
+            rec = dirs + node * 0x18 if node < ndir else files + (node - ndir) * 0x50
+            off, n = struct.unpack_from('<II', toc, rec)
+            p = os.path.join(at, toc[pool + off:pool + off + n].decode('utf-8'))
+            if node < ndir:
+                yield from walk(node, p)
+            else:
+                size, off, stored = struct.unpack_from('<QQQ', toc, rec + 8)
+                yield p, off, stored, size, toc[rec + 0x40]
+
+    out = []
+    for i in range(npkg):
+        tid, _, exefs, romfs, _, kind = struct.unpack_from('<QIIIIB', toc, 0x30 + i * 0x40)
+        trees = [(d, at) for d, at in ((exefs, 'exefs'), (romfs, 'romfs')) if d != 0xFFFFFFFF]  # (that: it has none)
+        out.append({'title_id': tid, 'kind': kind, 'files': [e for d, at in trees for e in walk(d, at)]})
+    return out
+
+
+def find_nup_game(paths):
+    """(path, files) of the game itself (a base package) in the NUPs, or None."""
+    game = None
+    for path in paths:
+        for p in nup_packages(path):
+            if p['kind'] == 0 and p['title_id'] == versions.BASE_TITLE_ID:
+                say('found', f'{os.path.basename(path)}: {TITLE}')
+                game = (path, p['files'])
+            else:
+                say('found', f'{os.path.basename(path)}: title {p["title_id"]:016x} (not used)')
+    return game
+
+
+def extract_nup(game, unzstd, stage):
+    """The game's ExeFS and RomFS out of its NUP, into stage. unzstd: the program itself, whose --unzstd unpacks the
+    files (runtime/unzstd.c: Python 3.12 has no zstd)."""
+    path, files = game
+    name = os.path.basename(path)
+    if not unzstd or not os.path.isfile(unzstd):
+        raise SetupError('NO_UNZSTD', 'The program that unpacks a NUP was not found',
+                         'Set the game up from the program itself, or choose the folder of its extracted files.')
+    shutil.rmtree(stage, ignore_errors=True)
+    os.makedirs(stage)
+    total = sum(size for _, _, _, size, _ in files)
+    need_space(stage, total + (1 << 30))
+    say('step', 'Unpacking the game files from ' + name)
+    done = shown = 0
+    with open(path, 'rb') as f, subprocess.Popen([unzstd, '--unzstd'], stdin=subprocess.PIPE,
+                                                 stdout=subprocess.PIPE) as z:
+        for rel, off, stored, size, codec in files:
+            dst = os.path.join(stage, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            f.seek(off)
+            data = f.read(stored)
+            if codec == 1 and len(data) == stored:
+                z.stdin.write(b'%d %d\n' % (stored, size) + data)
+                z.stdin.flush()
+                data = z.stdout.read(size) if z.stdout.readline() == b'ok\n' else b''
+            if len(data) != size:
+                raise SetupError('TRUNCATED', f'{name}: {rel} couldn\'t be unpacked',
+                                 'The file is damaged or incomplete: make the .nup again.')
+            with open(dst, 'wb') as o:
+                o.write(data)
+            done += size
+            if done - shown >= total / 100:
+                shown = done
+                say('progress', f'{0.05 + 0.55 * done / total:.3f}')
+    exefs, romfs = os.path.join(stage, 'exefs'), os.path.join(stage, 'romfs')
+    if not os.path.isfile(os.path.join(exefs, 'main')) or not os.path.isdir(romfs):
+        raise SetupError('INCOMPLETE', f'{name} lacks the game\'s ExeFS or RomFS',
+                         'Make the .nup again from the whole game (its exefs and romfs).')
+    return {'exefs': exefs, 'romfs': romfs}
+
+
 # ------------------------------------------------------------------ sources -> layout
-CONTAINER_EXT = ('.nsp', '.xci')
+CONTAINER_EXT = ('.nup', '.nsp', '.xci')
 
 
 def scan_sources(sources, out=None):
-    """Extracted ExeFS / RomFS folders and NSP / XCI files in what the player chose (files, or folders searched a few
-    levels down). Setup's own output (out) is skipped: a chosen folder that holds it (on Windows the program's folder
-    is the data folder) would otherwise have its last setup copied and linked onto itself."""
+    """Extracted ExeFS / RomFS folders and NUP / NSP / XCI files in what the player chose (files, or folders searched a
+    few levels down). Setup's own output (out) is skipped: a chosen folder that holds it (on Windows the program's
+    folder is the data folder) would otherwise have its last setup copied and linked onto itself."""
     exefs, romfs, containers = [], [], []
     own = os.path.realpath(out) if out else None
 
@@ -566,8 +660,8 @@ def scan_sources(sources, out=None):
                 raise SetupError('COMPRESSED', f'{os.path.basename(s)} is compressed (NSZ / XCZ)',
                                  'Decompress it to an NSP / XCI first (e.g. with nsz -D).')
             else:
-                raise SetupError('NOT_CONTAINER', f'{os.path.basename(s)} is not an NSP, XCI or folder',
-                                 'Choose the game\'s NSP or XCI file, or the folder of its extracted files.')
+                raise SetupError('NOT_CONTAINER', f'{os.path.basename(s)} is not a NUP, NSP, XCI or folder',
+                                 'Choose the game\'s .nup, NSP or XCI file, or the folder of its extracted files.')
         elif os.path.isdir(s):
             walk(s, 0)
         else:
@@ -575,7 +669,7 @@ def scan_sources(sources, out=None):
     return exefs, romfs, containers
 
 
-def setup_from_sources(sources, out, keys, hactool, check_hashes=True):
+def setup_from_sources(sources, out, keys, hactool, unzstd, check_hashes=True):
     say('step', 'Looking at the game files')
     exefs, romfs, containers = scan_sources(sources, out)
     def taken():  # (newest version first)
@@ -584,8 +678,15 @@ def setup_from_sources(sources, out, keys, hactool, check_hashes=True):
     stage = os.path.join(out, '.extract')
     extracted = None
     if containers and not (good and romfs):
-        hac = Hactool(hactool, keys)
-        extracted = extract_containers(containers, hac, stage)
+        # (a .nup before an NSP / XCI: it needs no keys)
+        nup = find_nup_game([c for c in containers if c.lower().endswith('.nup')])
+        packed = [c for c in containers if not c.lower().endswith('.nup')]
+        if nup:
+            extracted = extract_nup(nup, unzstd, stage)
+        elif packed:
+            extracted = extract_containers(packed, Hactool(hactool, keys), stage)
+        else:
+            raise SetupError('NOT_THE_GAME', f'No {TITLE} in the chosen files', f'Choose your {TITLE} .nup.')
         exefs.append(extracted['exefs'])
         good = taken()
     if not good:
@@ -663,6 +764,7 @@ def main():
     ap.add_argument('--source', action='append', default=[])
     ap.add_argument('--keys')
     ap.add_argument('--hactool')
+    ap.add_argument('--unzstd')  # (the program itself: extract_nup)
     ap.add_argument('--no-hash-check', action='store_true')  # (development: a modified ExeFS)
     ap.add_argument('--no-symlinks', action='store_true')  # (runtime/prepare.c: the game runs without the source)
     ap.add_argument('--out', required=True)
@@ -671,7 +773,7 @@ def main():
     SYMLINKS = not a.no_symlinks
     if a.source:
         try:
-            setup_from_sources(a.source, a.out, a.keys, a.hactool, not a.no_hash_check)
+            setup_from_sources(a.source, a.out, a.keys, a.hactool, a.unzstd, not a.no_hash_check)
         except SetupError as e:
             say('error', f'{e.code}\t{e.what}\t{e.hint}')
             sys.exit(1)

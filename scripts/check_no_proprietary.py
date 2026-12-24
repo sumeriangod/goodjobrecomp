@@ -30,7 +30,7 @@ from pathlib import Path
 
 BLOCKED_EXTENSIONS = {
     # disc / package / container images
-    ".wux", ".wud", ".xci", ".xcz", ".nsp", ".nsz", ".nca", ".ncz", ".tik", ".cert",
+    ".wux", ".wud", ".xci", ".xcz", ".nsp", ".nsz", ".nup", ".nca", ".ncz", ".tik", ".cert",
     # executables
     ".nso", ".nro", ".npdm", ".rpx", ".rpl",
     # archives and compression
@@ -82,6 +82,7 @@ MAGICS = [
     (0, b"NRO0", "Switch NRO executable"),
     (0, b"PFS0", "Switch PFS0/NSP container"),
     (0, b"HFS0", "Switch HFS0 container"),
+    (0, b"NUP\x01", "Switch NUP package"),
     (0, b"META", "Switch NPDM"),
     (0, b"WUX0", "Wii U WUX image"),
     (0x100, b"HEAD", "Switch XCI cartridge image"),
