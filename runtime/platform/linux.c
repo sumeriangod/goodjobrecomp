@@ -175,6 +175,19 @@ static void log_to_file_without_terminal(void) {
     if (f) fclose(f);
 }
 #else
+static char **self_argv(void);
+
+// --prepare whose stdout a program reads (a launcher following its progress lines: runtime/prepare.c), through a
+// pipe or a file: it stays there, as on Windows.
+static bool prepare_is_read(void) {
+    struct stat st;
+    if (fstat(STDOUT_FILENO, &st) || S_ISCHR(st.st_mode)) return false;
+    char **av = self_argv();
+    for (int i = 1; av && av[0] && av[i]; i++)
+        if (!strcmp(av[i], "--prepare")) return true;
+    return false;
+}
+
 static void log_to_file_without_terminal(void) {
     if (isatty(STDERR_FILENO)) return;
     char dir[900];
@@ -196,7 +209,7 @@ static void log_to_file_without_terminal(void) {
         rename(g_log_path, prev);
     }
     if (!freopen(g_log_path, append ? "a" : "w", stderr)) { g_log_path[0] = 0; return; }
-    dup2(STDERR_FILENO, STDOUT_FILENO);
+    if (!prepare_is_read()) dup2(STDERR_FILENO, STDOUT_FILENO);
     setenv("LASRECOMP_LOG_APPEND", "1", 1);
 }
 #endif
